@@ -1,11 +1,11 @@
 /**
- * Utilitas bersama (100% TypeScript): path skill, ffmpeg/ffprobe, server statis lokal untuk player
- * (dengan transpile TS on-the-fly untuk kanvas browser), dan peluncuran Chromium.
+ * Shared utilities (100% TypeScript): skill paths, ffmpeg/ffprobe, the local static server for the player
+ * (with on-the-fly TypeScript transpilation for the browser canvas), and the Chromium launcher.
  *
  * Catatan arsitektur:
  *  - Semua source memakai ekspansi impor `.ts` (contoh: `import { x } from './lib/num.ts'`).
- *    Node (≥ 22.18) menjalankan `.ts` secara native; browser menerima versi hasil strip type dari server ini.
- *  - Hanya sintaks yang bisa di-erase (type annotation, `import type`) yang boleh dipakai: DILARANG
+ *    Node (≥ 22.18) runs `.ts` natively; the browser receives type-stripped code from this server.
+ *  - Only erasable syntax (type annotations, `import type`) may be used: enums and namespaces are
  *    `enum`, `namespace`, `declare`, parameter properties (`constructor(private x)`).
  */
 import { createServer, type Server, type ServerResponse } from 'node:http';
@@ -66,7 +66,7 @@ export function which(name: string): string | null {
 
 export interface RunResult { status: number; stdout: string; stderr: string }
 
-/** Jalankan proses sinkron; `check` (default true) → lempar Error bila status ≠ 0. */
+/** Run a process synchronously; `check` (default true) throws when the exit status is non-zero. */
 export function run(cmd: string[], opts: { cwd?: string; capture?: boolean; timeout?: number; env?: NodeJS.ProcessEnv; check?: boolean } = {}): RunResult {
   const r = spawnSync(cmd[0], cmd.slice(1), {
     cwd: opts.cwd, encoding: 'utf8', timeout: opts.timeout, env: opts.env ?? process.env,
@@ -81,7 +81,7 @@ export function run(cmd: string[], opts: { cwd?: string; capture?: boolean; time
   return res;
 }
 
-/** Jalankan proses dengan stdout di-stream baris demi baris (untuk progres Blender dkk.). */
+/** Run a process streaming stdout line by line (Blender progress and friends). */
 export function spawnStream(cmd: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): ChildProcessWithoutNullStreams {
   return spawn(cmd[0], cmd.slice(1), { cwd: opts.cwd, env: opts.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }) as ChildProcessWithoutNullStreams;
 }
@@ -95,7 +95,7 @@ export function mediaDuration(p: string): number {
   return Number(ffprobeJson(p)?.format?.duration ?? 0);
 }
 
-/** Cari bundle Babylon.js: src/vendor/babylon.module.js → node_modules (bila belum di-bundle). */
+/** Locate the Babylon.js bundle: src/vendor/babylon.module.js → node_modules (when not yet bundled). */
 export function findBabylon(): string | null {
   const cands = [
     path.join(ENGINE, 'vendor', 'babylon.module.js'),
@@ -109,7 +109,7 @@ export function findBabylon(): string | null {
 
 const HASH_EXTS = new Set(['.ts', '.js', '.mjs', '.json', '.ttf', '.html', '.md']);
 
-/** Hash SHA-256 (16 hex) dari daftar file/folder + string ekstra — dasar cache render. */
+/** Hash SHA-256 (16 hex) of files/folders + string ekstra — the render cache key. */
 export function shaFiles(paths: Array<string | URL>, extra = ''): string {
   const h = createHash('sha256');
   h.update(extra, 'utf8');
@@ -274,7 +274,7 @@ export async function openPlayer(browser: Browser, port: number, width?: number 
   return { page, info, logs };
 }
 
-/** Jalankan fungsi yang mengembalikan Promise dengan batas waktu (ms). */
+/** Run a promise-returning function with a timeout (ms). */
 export async function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -285,7 +285,7 @@ export async function withTimeout<T>(p: Promise<T>, ms: number, label: string): 
   } finally { if (timer) clearTimeout(timer); }
 }
 
-/** true bila dijalankan langsung (`node pipeline/x.ts`), bukan di-import modul lain. */
+/** true when executed directly (`node pipeline/x.ts`), rather than imported. */
 export function isMain(metaUrl: string): boolean {
   const a = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : '';
   return metaUrl === a;
