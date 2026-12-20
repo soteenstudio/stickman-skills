@@ -1,18 +1,24 @@
 #!/usr/bin/env node
 /**
- * Jembatan Chromium ↔ Blender (Python bpy + Eevee) untuk backend3d "blender".
+ * Chromium ↔ Blender bridge (bpy + Eevee) for backend3d "blender".
  *
- * Alur untuk satu adegan 3D:
- *   1. Adegan dijalankan di Chromium (runtime.ts, mode ekspor) → data statis + data per frame (engine/3d/blender_export.ts)
- *   2. Gambar kanvas (tekstur, papan karakter, sprite, langit) ditulis sebagai PNG ke folder kerja
- *   3. Blender dijalankan di latar belakang:  blender -b --factory-startup -P scripts/blender_render.py -- dump.json
- *      → render/blender/<WxH>/<adegan>/f<frame>.jpg (lapisan 3D semi-realistis, Eevee)
- *   4. render.ts lalu memakai frame itu seperti backend lain (overlay, transisi, grading, caption tetap di Chromium)
+ * Flow for one 3D scene:
+ *   1. The scene runs in Chromium (runtime.ts, export mode) → static data +
+ *      per-frame data (engine/3d/blender_export.ts).
+ *   2. Canvas images (textures, character boards, sprites, sky) are written
+ *      as PNGs into a work folder.
+ *   3. Blender runs headless:
+ *        blender -b --factory-startup -P scripts/blender_render.py -- dump.json
+ *      → render/blender/<WxH>/<scene>/f<frame>.jpg (semi-realistic Eevee layer).
+ *   4. render.ts then treats those frames like any other backend (overlay,
+ *      transitions, grading and captions stay in Chromium).
  *
- * Frame yang sudah ada tidak dirender ulang (resume). Bila adegan/engine berubah (hash), folder adegan dikosongkan.
+ * Existing frames are never re-rendered (resume). When the scene or engine
+ * changes (hash), the scene folder is cleared first.
  *
- * Juga dipakai check_env.ts:  findBlender(), probeBlender(test=true), hardwareInfo()
+ * Also used by check_env.ts: findBlender(), probeBlender(test), hardwareInfo().
  */
+
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,140 +28,206 @@ import { ENGINE, eprint, isMain, loadJson, run, saveJson, shaFiles, spawnStream,
 
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 export const RENDER_PY = path.join(HERE, 'blender_render.py');
-const MIN_VERSION: [number, number] = [4, 2]; // Eevee Next
-const MAX_SEC_PER_FRAME = 6.0; // uji 720p kualitas normal; lebih lambat = komputer kurang mumpuni → Babylon.js
 
-// ------------------------------------------------------------------ deteksi
-/** Glob sederhana (tanpa dependensi): hanya mendukung `*` dan `?` per segmen. */
+const MIN_VERSION: [number, number] = [4, 2]; // Eevee Next
+// 720p normal-quality test render; slower than this means the machine is not cut out for Blender.
+const MAX_SEC_PER_FRAME = 6.0;
+
+// ---------------------------------------------------------------------------
+// Detection
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimal glob (no dependencies): supports `*` and `?` per path segment.
+ */
 export function globSync(pattern: string): string[] {
-  const norm = pattern.replace(/\\/g, '/');
-  const segs = norm.split('/').filter((s) => s.length > 0);
+  const normalized = pattern.replace(/\\/g, '/');
+  const segments = normalized.split('/').filter((s) => s.length > 0);
+
   let roots: string[];
-  if (norm.startsWith('/')) roots = ['/'];
-  else if (/^[A-Za-z]:/.test(norm)) { roots = [segs.shift() + '/']; }
+  if (normalized.startsWith('/')) roots = ['/'];
+  else if (/^[A-Za-z]:/.test(normalized)) roots = [segments.shift() + '/'];
   else roots = ['.'];
+
   const out: string[] = [];
+
   const walk = (dir: string, idx: number) => {
-    if (idx >= segs.length) return;
-    const seg = segs[idx];
-    const last = idx === segs.length - 1;
-    const isGlob = /[*?]/.test(seg);
-    if (!isGlob) {
-      const next = path.join(dir, seg);
-      if (last) { if (fs.existsSync(next)) out.push(next); }
-      else { try { if (fs.statSync(next).isDirectory()) walk(next, idx + 1); } catch { /* lanjut */ } }
+    if (idx >= segments.length) return;
+    const segment = segments[idx];
+    const isLast = idx === segments.length - 1;
+
+    if (!/[*?]/.test(segment)) {
+      const next = path.join(dir, segment);
+      if (isLast) {
+        if (fs.existsSync(next)) out.push(next);
+      } else {
+        try { if (fs.statSync(next).isDirectory()) walk(next, idx + 1); } catch { /* skip */ }
+      }
       return;
     }
+
     let names: string[] = [];
     try { names = fs.readdirSync(dir); } catch { return; }
-    const re = new RegExp('^' + seg.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$');
-    for (const n of names) {
-      if (!re.test(n)) continue;
-      const next = path.join(dir, n);
-      if (last) out.push(next);
-      else { try { if (fs.statSync(next).isDirectory()) walk(next, idx + 1); } catch { /* lanjut */ } }
+
+    const patternSrc = segment
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '[^/]*')
+      .replace(/\?/g, '[^/]');
+    const re = new RegExp('^' + patternSrc + '$');
+
+    for (const name of names) {
+      if (!re.test(name)) continue;
+      const next = path.join(dir, name);
+      if (isLast) out.push(next);
+      else {
+        try { if (fs.statSync(next).isDirectory()) walk(next, idx + 1); } catch { /* skip */ }
+      }
     }
   };
-  for (const r of roots) walk(r, 0);
+
+  for (const root of roots) walk(root, 0);
   return out;
 }
 
-/** Cari blender: BLENDER_PATH → PATH → lokasi instal umum (Windows/macOS/Linux). Versi terbaru dipilih. */
-export function findBlender(): string | null {
-  const env = process.env.BLENDER_PATH;
-  if (env && fs.existsSync(env)) return env;
-  const w = which('blender');
-  if (w) return w;
-  const cands: string[] = [];
-  const sysname = os.platform();
-  if (sysname === 'win32') {
-    for (const root of [process.env.ProgramFiles ?? 'C:\\Program Files', process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)']) {
-      cands.push(...globSync(path.join(root, 'Blender Foundation', 'Blender*', 'blender.exe')));
-    }
-    if (process.env.LOCALAPPDATA) {
-      cands.push(...globSync(path.join(process.env.LOCALAPPDATA, 'Programs', 'Blender Foundation', 'Blender*', 'blender.exe')));
-    }
-    cands.push(...globSync('C:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender\\blender.exe'));
-  } else if (sysname === 'darwin') {
-    cands.push('/Applications/Blender.app/Contents/MacOS/Blender', path.join(os.homedir(), 'Applications/Blender.app/Contents/MacOS/Blender'));
-  } else {
-    cands.push('/usr/bin/blender', '/usr/local/bin/blender', '/snap/bin/blender', '/var/lib/flatpak/exports/bin/org.blender.Blender');
-    cands.push(...globSync(path.join(os.homedir(), 'blender*', 'blender')));
-    cands.push(...globSync('/opt/blender*/blender'));
-  }
-  const key = (p: string): [number, number] => {
-    const m = /(\d+)\.(\d+)/.exec(p);
-    return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : [0, 0];
-  };
-  const ok = cands.filter((c) => { try { return !!c && fs.existsSync(c); } catch { return false; } });
-  if (!ok.length) return null;
-  ok.sort((a, b) => { const ka = key(a), kb = key(b); return ka[0] - kb[0] || ka[1] - kb[1]; });
-  return ok[ok.length - 1];
+/** Version pair from a path like "Blender 4.3" → [4, 3] (0,0 when absent). */
+function versionFromPath(p: string): [number, number] {
+  const m = /(\d+)\.(\d+)/.exec(p);
+  return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : [0, 0];
 }
 
-export function blenderVersion(p: string): [number, number] | null {
+/**
+ * Locate Blender: BLENDER_PATH → PATH → common install locations
+ * (Windows/macOS/Linux). Picks the newest version found.
+ */
+export function findBlender(): string | null {
+  const fromEnv = process.env.BLENDER_PATH;
+  if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
+
+  const onPath = which('blender');
+  if (onPath) return onPath;
+
+  const candidates: string[] = [];
+  const platform = os.platform();
+
+  if (platform === 'win32') {
+    const programRoots = [
+      process.env.ProgramFiles ?? 'C:\\Program Files',
+      process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)',
+    ];
+    for (const root of programRoots) {
+      candidates.push(...globSync(path.join(root, 'Blender Foundation', 'Blender*', 'blender.exe')));
+    }
+    if (process.env.LOCALAPPDATA) {
+      candidates.push(...globSync(path.join(process.env.LOCALAPPDATA, 'Programs', 'Blender Foundation', 'Blender*', 'blender.exe')));
+    }
+    candidates.push(...globSync('C:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender\\blender.exe'));
+  } else if (platform === 'darwin') {
+    candidates.push(
+      '/Applications/Blender.app/Contents/MacOS/Blender',
+      path.join(os.homedir(), 'Applications/Blender.app/Contents/MacOS/Blender'),
+    );
+  } else {
+    candidates.push(
+      '/usr/bin/blender', '/usr/local/bin/blender',
+      '/snap/bin/blender', '/var/lib/flatpak/exports/bin/org.blender.Blender',
+    );
+    candidates.push(...globSync(path.join(os.homedir(), 'blender*', 'blender')));
+    candidates.push(...globSync('/opt/blender*/blender'));
+  }
+
+  const existing = candidates.filter((c) => {
+    try { return !!c && fs.existsSync(c); } catch { return false; }
+  });
+  if (!existing.length) return null;
+
+  existing.sort((a, b) => {
+    const ka = versionFromPath(a), kb = versionFromPath(b);
+    return ka[0] - kb[0] || ka[1] - kb[1];
+  });
+  return existing[existing.length - 1];
+}
+
+/** Major.minor version reported by the binary itself (null when unavailable). */
+export function blenderVersion(bin: string): [number, number] | null {
   try {
-    const r = run([p, '-b', '--factory-startup', '--version'], { capture: true, timeout: 60000, check: false });
-    const m = /Blender (\d+)\.(\d+)/.exec(r.stdout);
+    const res = run([bin, '-b', '--factory-startup', '--version'], { capture: true, timeout: 60000, check: false });
+    const m = /Blender (\d+)\.(\d+)/.exec(res.stdout);
     return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : null;
   } catch {
     return null;
   }
 }
 
-/** GPU & RAM (tanpa dependensi tambahan). Dipakai untuk menilai apakah layak memasang Blender. */
+/**
+ * GPU and RAM (no extra dependencies). Used to judge whether Blender is
+ * worth installing on this machine.
+ */
 export function hardwareInfo(): any {
   const info: any = { gpus: [], ram_gb: null };
+
   try {
+    // NVIDIA first: reliable VRAM data when nvidia-smi exists.
     if (which('nvidia-smi')) {
-      const r = run(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { capture: true, timeout: 20000, check: false });
-      for (const line of r.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+      const res = run(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { capture: true, timeout: 20000, check: false });
+      for (const line of res.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
         const parts = line.split(',').map((x) => x.trim());
         info.gpus.push({ name: parts[0], vram_gb: Math.round((Number(parts[1]) / 1024) * 10) / 10 });
       }
     }
-    const sysname = os.platform();
-    if (sysname === 'win32') {
-      const ps = ('Get-CimInstance Win32_VideoController | Select-Object Name | ConvertTo-Json -Compress; ' +
-        '(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory');
-      const r = run(['powershell', '-NoProfile', '-Command', ps], { capture: true, timeout: 30000, check: false });
-      const lines = r.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+
+    const platform = os.platform();
+
+    if (platform === 'win32') {
+      const ps = 'Get-CimInstance Win32_VideoController | Select-Object Name | ConvertTo-Json -Compress; ' +
+        '(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory';
+      const res = run(['powershell', '-NoProfile', '-Command', ps], { capture: true, timeout: 30000, check: false });
+      const lines = res.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+
       if (lines.length) {
-        let js: any = null;
-        try { js = JSON.parse(lines[0]); } catch { js = null; }
-        const arr = Array.isArray(js) ? js : js ? [js] : [];
-        const names = new Set(info.gpus.map((g: any) => g.name));
-        for (const g of arr) if (g?.Name && !names.has(g.Name)) info.gpus.push({ name: g.Name });
-        const ram = Number(lines[lines.length - 1]);
-        if (Number.isFinite(ram)) info.ram_gb = Math.round((ram / 2 ** 30) * 10) / 10;
+        let parsed: any = null;
+        try { parsed = JSON.parse(lines[0]); } catch { parsed = null; }
+        const adapters = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+        const known = new Set(info.gpus.map((g: any) => g.name));
+        for (const g of adapters) if (g?.Name && !known.has(g.Name)) info.gpus.push({ name: g.Name });
+
+        const ramBytes = Number(lines[lines.length - 1]);
+        if (Number.isFinite(ramBytes)) info.ram_gb = Math.round((ramBytes / 2 ** 30) * 10) / 10;
       }
-    } else if (sysname === 'darwin') {
-      const r = run(['system_profiler', 'SPDisplaysDataType'], { capture: true, timeout: 30000, check: false });
-      for (const m of r.stdout.matchAll(/Chipset Model:(.*)/g)) info.gpus.push({ name: m[1].trim() });
-      const r2 = run(['sysctl', '-n', 'hw.memsize'], { capture: true, timeout: 20000, check: false });
-      const mem = Number(r2.stdout.trim());
-      if (Number.isFinite(mem) && mem > 0) info.ram_gb = Math.round((mem / 2 ** 30) * 10) / 10;
+    } else if (platform === 'darwin') {
+      const res = run(['system_profiler', 'SPDisplaysDataType'], { capture: true, timeout: 30000, check: false });
+      for (const m of res.stdout.matchAll(/Chipset Model:(.*)/g)) info.gpus.push({ name: m[1].trim() });
+
+      const memRes = run(['sysctl', '-n', 'hw.memsize'], { capture: true, timeout: 20000, check: false });
+      const memBytes = Number(memRes.stdout.trim());
+      if (Number.isFinite(memBytes) && memBytes > 0) info.ram_gb = Math.round((memBytes / 2 ** 30) * 10) / 10;
     } else {
       if (which('lspci')) {
-        const r = run(['lspci'], { capture: true, timeout: 20000, check: false });
-        for (const l of r.stdout.split(/\r?\n/)) {
-          if (/VGA|3D|Display/.test(l)) info.gpus.push({ name: l.split(':').slice(2).join(':').trim() });
+        const res = run(['lspci'], { capture: true, timeout: 20000, check: false });
+        for (const line of res.stdout.split(/\r?\n/)) {
+          if (/VGA|3D|Display/.test(line)) info.gpus.push({ name: line.split(':').slice(2).join(':').trim() });
         }
       }
-      let m: RegExpExecArray | null = null;
-      if (fs.existsSync('/proc/meminfo')) m = /MemTotal:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8'));
-      if (m) info.ram_gb = Math.round((Number(m[1]) / 2 ** 20) * 10) / 10;
+      if (fs.existsSync('/proc/meminfo')) {
+        const m = /MemTotal:\s+(\d+)/.exec(fs.readFileSync('/proc/meminfo', 'utf8'));
+        if (m) info.ram_gb = Math.round((Number(m[1]) / 2 ** 20) * 10) / 10;
+      }
     }
   } catch (e) {
     info.error = String((e as Error)?.message ?? e).slice(0, 200);
   }
+
+  // Ignore software / virtual adapters when deciding "real GPU present".
   const soft = /basic render|llvmpipe|swiftshader|software|virtual|vmware|virtualbox|parallels/i;
-  const real = info.gpus.filter((g: any) => !soft.test(String(g?.name ?? '')));
-  info.hardware_ok = real.length > 0 && (info.ram_gb === null || info.ram_gb >= 8);
+  const realGpus = info.gpus.filter((g: any) => !soft.test(String(g?.name ?? '')));
+  info.hardware_ok = realGpus.length > 0 && (info.ram_gb === null || info.ram_gb >= 8);
   return info;
 }
 
-// Skrip Python (dijalankan DI DALAM Blender lewat --python-expr) — sengaja tetap Python.
+// ---------------------------------------------------------------------------
+// Probe (benchmark render)
+// ---------------------------------------------------------------------------
+
+// Python executed INSIDE Blender via --python-expr (intentionally Python).
 const BENCH = `
 import bpy, time, math, json
 for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)
@@ -186,201 +258,268 @@ except Exception as e: gpu = "?"
 print("BENCH_JSON " + json.dumps({"times": times, "gpu": gpu}))
 `;
 
-/** {path, version, ok_version, tested, ok, sec_per_frame, gpu, reason} */
+/**
+ * Detect Blender and optionally benchmark an Eevee render.
+ * Returns { path, version, ok, tested, sec_per_frame_720p, gpu, reason }.
+ */
 export async function probeBlender(test = false): Promise<any> {
-  const p = findBlender();
-  const rep: any = { path: p, version: null, ok: false };
-  if (!p) { rep.reason = 'Blender tidak ditemukan'; return rep; }
-  const v = blenderVersion(p);
-  rep.version = v ? v.join('.') : null;
-  if (!v || v[0] < MIN_VERSION[0] || (v[0] === MIN_VERSION[0] && v[1] < MIN_VERSION[1])) {
-    rep.reason = `Blender ${rep.version} terlalu lama (butuh ≥ ${MIN_VERSION.join('.')} untuk Eevee Next)`;
-    return rep;
+  const bin = findBlender();
+  const report: any = { path: bin, version: null, ok: false };
+  if (!bin) { report.reason = 'Blender not found'; return report; }
+
+  const version = blenderVersion(bin);
+  report.version = version ? version.join('.') : null;
+
+  const tooOld = !version
+    || version[0] < MIN_VERSION[0]
+    || (version[0] === MIN_VERSION[0] && version[1] < MIN_VERSION[1]);
+  if (tooOld) {
+    report.reason = `Blender ${report.version} is too old (requires ≥ ${MIN_VERSION.join('.')} for Eevee Next)`;
+    return report;
   }
-  if (!test) { rep.reason = 'belum diuji (jalankan check --test)'; return rep; }
-  const td = fs.mkdtempSync(path.join(os.tmpdir(), 'sa_bench_'));
+
+  if (!test) { report.reason = 'not tested yet (run check --test)'; return report; }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa_bench_'));
   try {
-    const out = path.join(td, 'bench.jpg');
+    const out = path.join(tmpDir, 'bench.jpg');
     const code = 'OUT = ' + JSON.stringify(out) + '\n' + BENCH;
+
     let stdout = '', stderr = '';
     try {
-      const r = run([p, '-b', '--factory-startup', '--python-expr', code], { capture: true, timeout: 600000, check: false });
-      stdout = r.stdout; stderr = r.stderr;
+      const res = run([bin, '-b', '--factory-startup', '--python-expr', code], { capture: true, timeout: 600000, check: false });
+      stdout = res.stdout;
+      stderr = res.stderr;
     } catch (e) {
-      const msg = String((e as Error)?.message ?? e);
-      if (/ETIMEDOUT|timed?\s*out/i.test(msg)) { rep.reason = 'uji render Eevee > 10 menit (terlalu lambat)'; return rep; }
-      stderr = msg;
+      const message = String((e as Error)?.message ?? e);
+      if (/ETIMEDOUT|timed?\s*out/i.test(message)) {
+        report.reason = 'Eevee test render took > 10 minutes (too slow)';
+        return report;
+      }
+      stderr = message;
     }
-    const m = /^BENCH_JSON (.*)$/m.exec(stdout);
-    if (!m || !fs.existsSync(out)) {
-      rep.reason = 'uji render Eevee gagal: ' + (stdout.slice(-300) + stderr.slice(-300)).trim().replace(/\s*\n\s*/g, ' | ');
-      return rep;
+
+    const jsonLine = /^BENCH_JSON (.*)$/m.exec(stdout);
+    if (!jsonLine || !fs.existsSync(out)) {
+      report.reason = 'Eevee test render failed: ' +
+        (stdout.slice(-300) + stderr.slice(-300)).trim().replace(/\s*\n\s*/g, ' | ');
+      return report;
     }
-    let js: any;
-    try { js = JSON.parse(m[1]); } catch { rep.reason = 'uji render Eevee gagal: BENCH_JSON tidak valid'; return rep; }
-    rep.tested = true;
-    rep.gpu = js?.gpu ?? null;
-    const times: number[] = Array.isArray(js?.times) ? js.times : [];
-    if (!times.length) { rep.reason = 'uji render Eevee gagal: tidak ada timing'; return rep; }
-    const spf = times.length > 1 ? Math.min(...times.slice(1)) : times[0];
-    rep.sec_per_frame_720p = Math.round(spf * 100) / 100;
-    if (/llvmpipe|swiftshader|basic render|software/i.test(String(rep.gpu))) {
-      rep.reason = `Eevee berjalan di GPU software (${rep.gpu}) → terlalu lambat`;
-    } else if (spf > MAX_SEC_PER_FRAME) {
-      rep.reason = `render ${spf.toFixed(1)} dtk/frame (720p) > batas ${MAX_SEC_PER_FRAME} → komputer kurang mumpuni`;
+
+    let bench: any;
+    try { bench = JSON.parse(jsonLine[1]); }
+    catch { report.reason = 'Eevee test render failed: invalid BENCH_JSON'; return report; }
+
+    report.tested = true;
+    report.gpu = bench?.gpu ?? null;
+
+    const times: number[] = Array.isArray(bench?.times) ? bench.times : [];
+    if (!times.length) { report.reason = 'Eevee test render failed: no timings'; return report; }
+
+    // First frame includes shader compilation - use the fastest of the rest.
+    const secPerFrame = times.length > 1 ? Math.min(...times.slice(1)) : times[0];
+    report.sec_per_frame_720p = Math.round(secPerFrame * 100) / 100;
+
+    if (/llvmpipe|swiftshader|basic render|software/i.test(String(report.gpu))) {
+      report.reason = `Eevee berjalan di GPU software (${report.gpu}) → terlalu lambat`;
+    } else if (secPerFrame > MAX_SEC_PER_FRAME) {
+      report.reason = `rendering ${secPerFrame.toFixed(1)} sec/frame (720p) > limit ${MAX_SEC_PER_FRAME} → computer is underpowered`;
     } else {
-      rep.ok = true;
-      rep.reason = `OK (${spf.toFixed(2)} dtk/frame 720p uji)`;
+      report.ok = true;
+      report.reason = `OK (${secPerFrame.toFixed(2)} sec/frame on the 720p test)`;
     }
-    return rep;
+    return report;
   } finally {
-    try { fs.rmSync(td, { recursive: true, force: true }); } catch { /* abaikan */ }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 }
 
-// ------------------------------------------------------------------ render frame adegan
+// ---------------------------------------------------------------------------
+// Scene frame rendering
+// ---------------------------------------------------------------------------
+
+/** Effective backend of a scene (scene override beats the timeline default). */
 export function sceneBackend(tl: any, sc: any): string {
   return sc.backend || tl.backend3d || 'lite';
 }
 
+/** Blender quality setting: env var beats storyboard beats "normal". */
 export function quality(project: string): string {
-  const q = process.env.SA_BLENDER_QUALITY;
-  if (q) return q;
+  const env = process.env.SA_BLENDER_QUALITY;
+  if (env) return env;
   const sb = loadJson<any>(path.join(project, 'storyboard.json'), {}) ?? {};
-  return (sb.blender?.quality) ?? 'normal';
+  return sb.blender?.quality ?? 'normal';
 }
 
 function frameDir(project: string, tl: any, sc: any): string {
   return path.join(project, 'render', 'blender', `${tl.width}x${tl.height}`, sc.id);
 }
 
-/** JSON stabil (kunci terurut) — pengganti json.dumps(..., sort_keys=True). */
-function stableJson(v: any): string {
-  if (Array.isArray(v)) return '[' + v.map(stableJson).join(',') + ']';
-  if (v && typeof v === 'object') {
-    return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}';
+/** Key-sorted JSON (stable) - the cache signature format. */
+function stableJson(value: any): string {
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort()
+      .map((k) => JSON.stringify(k) + ':' + stableJson(value[k]))
+      .join(',') + '}';
   }
-  return JSON.stringify(v) ?? 'null';
+  return JSON.stringify(value) ?? 'null';
 }
 
+/** Hash of everything that changes the rendered frames of one scene. */
 function sceneHash(project: string, tl: any, sc: any, q: string): string {
   const files: string[] = [path.join(project, sc.file), ENGINE, RENDER_PY];
   const lib = path.join(project, 'scenes', 'lib');
   if (fs.existsSync(lib)) files.push(lib);
-  const sig = stableJson({
-    start: sc.start, w: tl.width, h: tl.height, fps: tl.fps, q,
+  const signature = stableJson({
+    start: sc.start,
+    w: tl.width, h: tl.height, fps: tl.fps, q,
     blender: loadJson<any>(path.join(project, 'storyboard.json'), {})?.blender ?? null,
   });
-  return shaFiles(files, sig);
+  return shaFiles(files, signature);
 }
 
+/** Write base64 data URLs as PNG files into dirp. */
 function writeImages(dirp: string, images: Record<string, string>): void {
-  for (const [k, url] of Object.entries(images ?? {})) {
-    fs.writeFileSync(path.join(dirp, `${k}.png`), Buffer.from(String(url).split(',')[1] ?? '', 'base64'));
+  for (const [key, url] of Object.entries(images ?? {})) {
+    fs.writeFileSync(path.join(dirp, `${key}.png`), Buffer.from(String(url).split(',')[1] ?? '', 'base64'));
   }
 }
 
-/** Windows: Blender gagal membuka/menulis file bila path > 260 karakter (mis. project di folder bertingkat dalam).
- * Bila path folder frame panjang, kerja & render Blender dilakukan di folder temp pendek, lalu JPG dipindah ke d. */
-function shortDir(d: string): string {
-  if (os.platform() === 'win32' && d.length > 120) {
-    const sd = path.join(os.tmpdir(), 'sa_bl', createHash('md5').update(d, 'utf8').digest('hex').slice(0, 10));
-    fs.mkdirSync(sd, { recursive: true });
-    return sd;
+/**
+ * Windows: Blender fails on paths > 260 chars. When the frame folder path is
+ * long, Blender works in a short temp folder and finished JPGs are moved back.
+ */
+function shortDir(dir: string): string {
+  if (os.platform() === 'win32' && dir.length > 120) {
+    const short = path.join(os.tmpdir(), 'sa_bl', createHash('md5').update(dir, 'utf8').digest('hex').slice(0, 10));
+    fs.mkdirSync(short, { recursive: true });
+    return short;
   }
-  return d;
+  return dir;
 }
 
 const frameName = (f: number) => `f${String(Math.trunc(f)).padStart(6, '0')}.jpg`;
 
-/** Pastikan frame Blender (global) untuk adegan sc tersedia. Return jumlah frame yang dirender. */
+/** Make sure Blender frames (global indices) for scene sc exist. Returns how many were rendered. */
 export async function ensureFrames(page: Page, project: string, tl: any, sc: any, frames: Iterable<number>, label = ''): Promise<number> {
   const blender = findBlender();
   if (!blender) {
-    throw new Error("backend3d 'blender' dipilih tetapi Blender tidak ditemukan. Instal dari https://www.blender.org/download/ " +
-      'atau set BLENDER_PATH, lalu jalankan sa.ts check --test. (Atau ganti backend3d ke \'babylon\'.)');
+    throw new Error("backend3d 'blender' selected but Blender was not found. Install it from https://www.blender.org/download/ " +
+      "or set BLENDER_PATH, then run sa.ts check --test. (Or switch backend3d to 'babylon'.)");
   }
+
   const q = quality(project);
-  const d = frameDir(project, tl, sc);
-  fs.mkdirSync(d, { recursive: true });
-  const h = sceneHash(project, tl, sc, q);
-  let meta = loadJson<any>(path.join(d, 'blender.json'), {}) ?? {};
-  if (meta.hash !== h) {
-    for (const f of fs.readdirSync(d)) if (/^f.*\.jpg$/.test(f)) { try { fs.unlinkSync(path.join(d, f)); } catch { /* abaikan */ } }
-    meta = { hash: h };
-    saveJson(path.join(d, 'blender.json'), meta);
+  const dir = frameDir(project, tl, sc);
+  fs.mkdirSync(dir, { recursive: true });
+
+  // Invalidate all frames when anything in the hash changed.
+  const hash = sceneHash(project, tl, sc, q);
+  let meta = loadJson<any>(path.join(dir, 'blender.json'), {}) ?? {};
+  if (meta.hash !== hash) {
+    for (const file of fs.readdirSync(dir)) {
+      if (!/^f.*\.jpg$/.test(file)) continue;
+      try { fs.unlinkSync(path.join(dir, file)); } catch { /* ignore */ }
+    }
+    meta = { hash };
+    saveJson(path.join(dir, 'blender.json'), meta);
   }
-  if (meta.mode2d) return 0;
-  const need = Array.from(new Set(Array.from(frames).map((f) => Math.trunc(f))))
-    .filter((f) => !fs.existsSync(path.join(d, frameName(f))))
+  if (meta.mode2d) return 0; // 2D scene: nothing for Blender to render
+
+  const needed = Array.from(new Set(Array.from(frames).map((f) => Math.trunc(f))))
+    .filter((f) => !fs.existsSync(path.join(dir, frameName(f))))
     .sort((x, y) => x - y);
-  if (!need.length) return 0;
-  const wd = shortDir(d); // == d kecuali path Windows terlalu panjang
-  const work = path.join(wd, '_work');
+  if (!needed.length) return 0;
+
+  const workDir = shortDir(dir); // == dir unless the Windows path is too long
+  const work = path.join(workDir, '_work');
   if (fs.existsSync(work)) fs.rmSync(work, { recursive: true, force: true });
-  const img = path.join(work, 'img');
-  fs.mkdirSync(img, { recursive: true });
+
+  const imgDir = path.join(work, 'img');
+  fs.mkdirSync(imgDir, { recursive: true });
+
   const t0 = Date.now();
-  const el = () => ((Date.now() - t0) / 1000).toFixed(0);
-  let st: any;
+  const elapsed = () => ((Date.now() - t0) / 1000).toFixed(0);
+
+  // --- export from Chromium ---
+  let stat: any;
   try {
-    st = await page.evaluate('id => window.__blenderOpen(id)', sc.id);
+    stat = await page.evaluate('id => window.__blenderOpen(id)', sc.id);
   } catch (e) {
-    if (String((e as Error)?.message ?? e).includes('bukan adegan 3D')) {
+    if (String((e as Error)?.message ?? e).includes('not a 3D scene')) {
       meta.mode2d = true;
-      saveJson(path.join(d, 'blender.json'), meta);
+      saveJson(path.join(dir, 'blender.json'), meta);
       return 0;
     }
     throw e;
   }
-  const staticImages = st?.images ?? {};
-  delete st.images;
-  writeImages(img, staticImages);
+
+  const staticImages = stat?.images ?? {};
+  delete stat.images;
+  writeImages(imgDir, staticImages);
+
   const dumpFrames: any[] = [];
-  for (let k = 0; k < need.length; k++) {
-    const gi = need[k];
+  for (let k = 0; k < needed.length; k++) {
+    const gi = needed[k];
     const fr: any = await page.evaluate('i => window.__blenderFrame(i)', gi);
-    const frImages = fr?.images ?? {};
+    const frameImages = fr?.images ?? {};
     delete fr.images;
-    writeImages(img, frImages);
+    writeImages(imgDir, frameImages);
     fr.gi = gi;
     dumpFrames.push(fr);
-    if ((k + 1) % 30 === 0) eprint(`  [blender] ${sc.id}${label}: ekspor ${k + 1}/${need.length} frame (${el()}s)`);
+    if ((k + 1) % 30 === 0) {
+      eprint(`  [blender] ${sc.id}${label}: ekspor ${k + 1}/${needed.length} frame (${elapsed()}s)`);
+    }
   }
+
+  // --- dump.json consumed by blender_render.py ---
   const sb = loadJson<any>(path.join(project, 'storyboard.json'), {}) ?? {};
-  const gopts: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(sb.blender ?? {})) if (k !== 'quality') gopts[k] = v;
+  const globalOpts: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(sb.blender ?? {})) if (k !== 'quality') globalOpts[k] = v;
+
   const dump = {
-    width: tl.width, height: tl.height, fps: tl.fps, quality: q, outDir: String(wd), imgDir: 'img',
-    globalOpts: gopts, static: st, frames: dumpFrames,
+    width: tl.width, height: tl.height, fps: tl.fps,
+    quality: q,
+    outDir: String(workDir),
+    imgDir: 'img',
+    globalOpts,
+    static: stat,
+    frames: dumpFrames,
   };
   fs.writeFileSync(path.join(work, 'dump.json'), JSON.stringify(dump), 'utf8');
-  eprint(`  [blender] ${sc.id}${label}: ekspor ${need.length} frame selesai (${el()}s) → render Eevee [${q}]`);
-  let rpy = RENDER_PY;
-  if (os.platform() === 'win32' && RENDER_PY.length > 200) { // skill terpasang di folder bertingkat dalam → Blender gagal membuka skrip
-    rpy = path.join(work, 'blender_render.py');
-    fs.copyFileSync(RENDER_PY, rpy);
+  eprint(`  [blender] ${sc.id}${label}: ekspor ${needed.length} frame selesai (${elapsed()}s) → render Eevee [${q}]`);
+
+  // --- run Blender ---
+  let renderPy = RENDER_PY;
+  if (os.platform() === 'win32' && RENDER_PY.length > 200) {
+    // Deep install path → Blender cannot open the script; copy it next to the dump.
+    renderPy = path.join(work, 'blender_render.py');
+    fs.copyFileSync(RENDER_PY, renderPy);
   }
-  const proc = spawnStream([blender, '-b', '--factory-startup', '-noaudio', '-P', rpy, '--', path.join(work, 'dump.json')]);
+
+  const proc = spawnStream([blender, '-b', '--factory-startup', '-noaudio', '-P', renderPy, '--', path.join(work, 'dump.json')]);
+
   const tail: string[] = [];
   const t1 = Date.now();
-  let rc = 0;
+  let exitCode = 0;
+
   await new Promise<void>((resolve, reject) => {
-    let buf = '';
+    let buffer = '';
     const handle = (data: Buffer | string) => {
-      buf += String(data);
-      let idx: number;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).replace(/\r$/, '');
-        buf = buf.slice(idx + 1);
+      buffer += String(data);
+      let nl: number;
+      while ((nl = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nl).replace(/\r$/, '');
+        buffer = buffer.slice(nl + 1);
         tail.push(line);
         if (tail.length > 40) tail.shift();
+
         const m = /^BLENDER_FRAME (\d+)\/(\d+)/.exec(line);
         if (m) {
           const i = Number(m[1]), n = Number(m[2]);
           if (i === 1 || i % 15 === 0 || i === n) {
             const secs = (Date.now() - t1) / 1000;
-            eprint(`  [blender] ${sc.id}${label}: frame ${i}/${n} (${secs.toFixed(0)}s, ±${(secs / i).toFixed(2)} dtk/frame)`);
+            eprint(`  [blender] ${sc.id}${label}: frame ${i}/${n} (${secs.toFixed(0)}s, ±${(secs / i).toFixed(2)} sec/frame)`);
           }
         } else if (line.includes('[blender]') || line.includes('Error') || line.includes('Traceback')) {
           eprint('  ' + line);
@@ -390,85 +529,104 @@ export async function ensureFrames(page: Page, project: string, tl: any, sc: any
     proc.stdout.on('data', handle);
     proc.stderr.on('data', handle);
     proc.on('error', reject);
-    proc.on('close', (code) => { rc = code ?? 0; resolve(); });
+    proc.on('close', (code) => { exitCode = code ?? 0; resolve(); });
   });
-  if (wd !== d) { // pindahkan frame selesai dari folder temp pendek ke folder project
-    for (const f of fs.readdirSync(wd)) {
-      if (/^f.*\.jpg$/.test(f) && !f.endsWith('.tmp.jpg')) fs.renameSync(path.join(wd, f), path.join(d, f));
+
+  // Move finished frames back from the short temp folder.
+  if (workDir !== dir) {
+    for (const file of fs.readdirSync(workDir)) {
+      if (/^f.*\.jpg$/.test(file) && !file.endsWith('.tmp.jpg')) {
+        fs.renameSync(path.join(workDir, file), path.join(dir, file));
+      }
     }
   }
-  if (rc !== 0) throw new Error(`Blender gagal merender adegan ${sc.id}:\n${tail.join('\n')}`);
-  const missing = need.filter((gi) => !fs.existsSync(path.join(d, frameName(gi))));
+
+  if (exitCode !== 0) throw new Error(`Blender failed to render scene ${sc.id}:\n${tail.join('\n')}`);
+
+  const missing = needed.filter((gi) => !fs.existsSync(path.join(dir, frameName(gi))));
   if (missing.length) {
-    throw new Error(`Blender selesai tetapi ${missing.length} frame tidak ada (mis. ${missing.slice(0, 3)}). Log:\n${tail.join('\n')}`);
+    throw new Error(`Blender finished but ${missing.length} frames are missing (e.g. ${missing.slice(0, 3)}). Log:\n${tail.join('\n')}`);
   }
+
+  // Intermediate PNGs can be huge; keep them only on request.
   if (!process.env.SA_BLENDER_KEEP) {
-    if (wd !== d) fs.rmSync(wd, { recursive: true, force: true });
-    fs.rmSync(work, { recursive: true, force: true }); // PNG antara bisa besar; hasil JPG tetap disimpan (SA_BLENDER_KEEP=1 menyimpannya)
+    if (workDir !== dir) fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
   }
-  return need.length;
+  return needed.length;
 }
 
-/** Frame global yang dibutuhkan klip adegan k dari adegan k sendiri + transisi masuk adegan berikutnya. */
+/** Global frames needed by scene k's clip: own frames + the incoming transition of the next scene. */
 export function clipFrames(tl: any, k: number): number[] {
   const sc = tl.scenes[k];
-  const fr: number[] = [];
-  for (let f = sc.startFrame; f < sc.endFrame; f++) fr.push(f);
+  const frames: number[] = [];
+  for (let f = sc.startFrame; f < sc.endFrame; f++) frames.push(f);
+
   if (k + 1 < tl.scenes.length) {
     const tr = tl.scenes[k + 1].transition ?? { type: 'cut' };
     if ((tr.type ?? 'cut') !== 'cut') {
       const n = Math.ceil(Number(tr.dur ?? 0.4) * tl.fps) + 1;
-      for (let f = sc.endFrame; f < sc.endFrame + n; f++) fr.push(f);
+      for (let f = sc.endFrame; f < sc.endFrame + n; f++) frames.push(f);
     }
   }
-  return fr;
+  return frames;
 }
 
+/** Prepare Blender frames needed before rendering clip k. */
 export async function ensureForClip(page: Page, project: string, tl: any, k: number): Promise<void> {
   const sc = tl.scenes[k];
   if (sceneBackend(tl, sc) === 'blender' && (sc.mode ?? '3d') === '3d') {
     await ensureFrames(page, project, tl, sc, clipFrames(tl, k));
   }
-  // transisi masuk klip ini juga butuh frame adegan sebelumnya
+  // The incoming transition also shows the previous scene.
   const tr = sc.transition ?? { type: 'cut' };
   if (k > 0 && (tr.type ?? 'cut') !== 'cut') {
-    const pv = tl.scenes[k - 1];
-    if (sceneBackend(tl, pv) === 'blender' && (pv.mode ?? '3d') === '3d') {
+    const prev = tl.scenes[k - 1];
+    if (sceneBackend(tl, prev) === 'blender' && (prev.mode ?? '3d') === '3d') {
       const n = Math.ceil(Number(tr.dur ?? 0.4) * tl.fps) + 1;
-      const rng: number[] = [];
-      for (let f = sc.startFrame; f < sc.startFrame + n; f++) rng.push(f);
-      await ensureFrames(page, project, tl, pv, rng, ' (transisi)');
+      const range: number[] = [];
+      for (let f = sc.startFrame; f < sc.startFrame + n; f++) range.push(f);
+      await ensureFrames(page, project, tl, prev, range, ' (transisi)');
     }
   }
 }
 
+/** Prepare Blender frames for specific global times (stills mode). */
 export async function ensureForTimes(page: Page, project: string, tl: any, times: number[]): Promise<void> {
   for (const t of times) {
     const gi = Math.round(t * tl.fps);
-    const scList = tl.scenes;
-    let i = scList.findIndex((s: any) => s.start <= t && t < s.end);
-    if (i < 0) i = t >= scList[scList.length - 1].start ? scList.length - 1 : 0;
-    const sc = scList[i];
+
+    const scenes = tl.scenes;
+    let i = scenes.findIndex((s: any) => s.start <= t && t < s.end);
+    if (i < 0) i = t >= scenes[scenes.length - 1].start ? scenes.length - 1 : 0;
+
+    const sc = scenes[i];
     if (sceneBackend(tl, sc) === 'blender' && (sc.mode ?? '3d') === '3d') {
       await ensureFrames(page, project, tl, sc, [gi]);
     }
+
+    // Inside an incoming transition, the previous scene is visible too.
     const tr = sc.transition ?? { type: 'cut' };
     if (i > 0 && (tr.type ?? 'cut') !== 'cut' && t - sc.start < Number(tr.dur ?? 0.4)) {
-      const pv = scList[i - 1];
-      if (sceneBackend(tl, pv) === 'blender' && (pv.mode ?? '3d') === '3d') {
-        await ensureFrames(page, project, tl, pv, [gi]);
+      const prev = scenes[i - 1];
+      if (sceneBackend(tl, prev) === 'blender' && (prev.mode ?? '3d') === '3d') {
+        await ensureFrames(page, project, tl, prev, [gi]);
       }
     }
   }
 }
 
+// ---------------------------------------------------------------------------
+// CLI (also the `sa.ts blender` command)
+// ---------------------------------------------------------------------------
+
 export async function main(argv: string[]): Promise<number> {
-  for (const a of argv) {
-    if (a === '-h' || a === '--help') {
-      console.log('pakai: blender_bridge.ts [--test]   (deteksi & uji Blender untuk backend3d \'blender\')');
+  for (const arg of argv) {
+    if (arg === '-h' || arg === '--help') {
+      console.log("usage: blender_bridge.ts [--test]   (detect & test Blender for backend3d 'blender')");
       return 0;
     }
-    if (a !== '--test') { eprint(`opsi tidak dikenal: ${a}`); return 1; }
+    if (arg !== '--test') { eprint(`unknown option: ${arg}`); return 1; }
   }
   const test = argv.includes('--test');
   console.log(JSON.stringify({ blender: await probeBlender(test), hardware: hardwareInfo() }, null, 2));

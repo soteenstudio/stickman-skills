@@ -1,4 +1,4 @@
-// CONTOH ADEGAN 3D — salin & ubah. File adegan TIDAK memakai import: semua alat ada di objek S.
+// EXAMPLE 3D SCENE - copy & modify. Scene files use NO imports: every tool is on the S object.
 // S.W (world), S.cam (kamera), S.props (prefab), S.at('kata') → waktu lokal kata, S.span('frasa') → [mulai, selesai],
 // S.duration, S.tween/prog/pop/shake/envelope, S.M (math), S.rand (acak deterministik).
 // Pola kamera referensi: tampilkan A → geser (arc) ke B → diam sangat sebentar → zoom-in → geser ke C … selalu ada gerak halus.
@@ -17,7 +17,7 @@ export const meta = {
 export default function (S) {
   const { W, cam, props, at, duration } = S;
 
-  // ---------- 1. LINGKUNGAN (bangun dulu, baru kamera) ----------
+  // ---------- 1. ENVIRONMENT (build first, then the camera) ----------
   const r = props.room(W, { w: 8, d: 7, h: 3.2, wall: '#f4ecd8', floor: '#ead9b8', rug: '#c9a46a' });
   props.windowOn(W, r.back, { x: 1.7, y: 1.0, size: [1.6, 1.4], curtain: '#e9a23b' });
   props.frameOn(W, r.back, { x: -1.3, y: 1.55, size: [0.55, 0.65] });

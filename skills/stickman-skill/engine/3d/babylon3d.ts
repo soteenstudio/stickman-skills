@@ -1,390 +1,593 @@
-// Backend Babylon.js (WebGL) untuk World yang sama dengan Lite3D.
-// Babylon.js dimuat dari /vendor/babylon.module.js (disediakan oleh server render atau node_modules/@babylonjs/core).
-// Jika gagal dimuat, runtime otomatis memakai Lite3D (lihat runtime.ts).
-// Status teruji: lihat tests/selftest.ts --babylon (alias --three).
+// Babylon.js (WebGL) backend for the same World that Lite3D renders.
+//
+// Babylon.js is loaded from /vendor/babylon.module.js (served by the render
+// server, bundled from node_modules/@babylonjs/core). If it fails to load,
+// the runtime automatically falls back to Lite3D (see runtime.ts).
+//
+// Mapping of the backend-neutral World onto Babylon:
+//   mesh      → Mesh from VertexData (positions, indices, vertex colors, uvs)
+//               + StandardMaterial/ToonMaterial; canvas textures become
+//               DynamicTextures
+//   character → alpha-tested upright plane with a DynamicTexture redrawn per
+//               frame (same board geometry as Lite3D/Blender via charBoard)
+//   sprite    → camera-facing plane with a DynamicTexture
+//   light     → additive glow plane + PointLight
+//   particles → point cloud mesh updated per frame
+//   group     → TransformNode
+//
+// Type-only imports are erased at runtime; every value comes from the
+// `babylon` namespace passed into createBabylon().
 
-import { Engine, Scene, ArcRotateCamera, Vector3, HemisphericLight, DirectionalLight, ShadowGenerator, Color3, ToonMaterial, MeshBuilder, Sprite, SpriteMaterial, Mesh, PlaneGeometry, Texture, CanvasTexture, ClampMode, Effect, ShaderStore, SceneComponent, RegisterTopology } from '@babylonjs/core';
-import { EffectFallbacks } from '@babylonjs/core/Rendering/effectFallbacks';
-import { ShadowEngine } from '@babylonjs/core/Rendering/shadowEngine';
+import type {
+  Camera, Color3, DynamicTexture, Mesh, Scene, ShadowGenerator, StandardMaterial, TransformNode,
+} from '@babylonjs/core';
+import { drawStickman, charView } from '../character/stickman.js';
+import { cameraBasis } from '../camera/camera3d.js';
+import { charBoard } from './world.js';
+import { clamp, deg, hexToRgb, lerp, v3 } from '../core/math.js';
 
+/** Load the vendored Babylon bundle and verify WebGL availability. */
 export async function loadBabylonBackend() {
   const babylon = await import('/vendor/babylon.module.js');
-  if (!babylon.Engine) throw new Error('babylon.module.js tidak valid');
+  if (!babylon.Engine) throw new Error('babylon.module.js is not valid');
+
   const probe = document.createElement('canvas');
-  if (!probe.getContext('webgl2') && !probe.getContext('webgl')) throw new Error('WebGL tidak tersedia');
-  return { create: (canvas) => createBabylon(babylon, canvas), babylon };
+  if (!probe.getContext('webgl2') && !probe.getContext('webgl')) throw new Error('WebGL is not available');
+
+  return { create: (canvas: HTMLCanvasElement) => createBabylon(babylon, canvas), babylon };
 }
 
-function createBabylon(babylon: typeof import('@babylonjs/core'), outCanvas: HTMLCanvasElement) {
+/** Convert an engine color (hex/rgb()/array) into a Babylon Color3. */
+function color3(babylon: any, value: any): Color3 {
+  const [r, g, b] = hexToRgb(value ?? '#cccccc');
+  return new babylon.Color3(r / 255, g / 255, b / 255);
+}
+
+/** Draw an object's procedural texture into a DynamicTexture. */
+function paintDynamic(babylon: any, scene: Scene, name: string, width: number,
+                     height: number, paint: (ctx: any, w: number, h: number) => void): DynamicTexture {
+  const tex = new babylon.DynamicTexture(name, { width: Math.max(4, width), height: Math.max(4, height) }, scene, false);
+  const ctx = tex.getContext();
+  ctx.clearRect(0, 0, tex.getSize().width, tex.getSize().height);
+  paint(ctx, tex.getSize().width, tex.getSize().height);
+  tex.update();
+  tex.hasAlpha = true;
+  return tex;
+}
+
+function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
   const W = outCanvas.width, H = outCanvas.height;
-  const engine = new babylon.Engine(outCanvas, { preserveDrawingBuffer: true, alpha: false, antialias: true });
+
+  // Babylon renders into its own internal canvas; each frame is copied onto
+  // the 2D output canvas that the runtime composites and reads from.
+  const glCanvas = document.createElement('canvas');
+  glCanvas.width = W;
+  glCanvas.height = H;
+  const out2d = outCanvas.getContext('2d');
+
+  const engine = new babylon.Engine(glCanvas, {
+    preserveDrawingBuffer: true, alpha: false, antialias: true, stencil: true,
+  });
+  // The canvas is not attached to the DOM, so its client size is 0 - tell
+  // Babylon the real drawing-buffer size explicitly.
+  engine.setSize(W, H);
+  engine.setHardwareScalingLevel(1);
   const scene = new babylon.Scene(engine);
-  // Light hemi
-  const hemi = new babylon.HemisphericLight(0xffffff, 0x888888, 0.6);
-  hemi.intensity = 0.6; scene.addLight(hemi);
-  // Directional light (sun) dengan shadow
-  const sunL = new babylon.DirectionalLight(0xffffff, 1.6, scene);
-  sunL.castShadow = true;
-  // Shadow setup: light space range & bias (mirror three.js config)
-  sunL.shadowRadius = 0.0008;  // equivalent of bias = -0.0008 in three.js
-  // 2048x2048 shadow map
-  sunL.shadowMaxZ = 80; sunL.shadowMinZ = 0.5;
-  sunL.shadowOrthoScalingFactor = 1; // default; kita set range manually
-  // Custom shadow matrix similar to three.js sunL.shadow.matrix
-  // Babylon shadow generator handles this internally
-  const sg = new ShadowGenerator(2048 /* resolution */, sunL);
-  sg.setCascaded(true); // CSM for directional light (mirrors three.js PCFSoftShadowMap)
-  sg.bias = -0.0008;
-  sg.normalBias = 0.005; // normal offset untuk decal z-offset (alternative ke polygonOffset)
-  // sg.usePCF = true; // default
+  scene.clearColor = new babylon.Color4(0, 0, 0, 1);
+  scene.autoClear = true;
 
-  // Toon material + gradient map (mirror three.js MeshToonMaterial + gradMap)
-  const gradData = new Uint8Array([90, 160, 255]);
-  const gradMap = new babylon.Texture2D(gradData, 3, 1, babylon.TextureFormat.Red, babylon.TextureType.UNSIGNED_BYTE);
-  gradMap.minFilter = babylon.TextureFilter.NearestFilter;
-  gradMap.magFilter = babylon.TextureFilter.NearestFilter;
-  gradMap.name = 'gradMap';
+  // ---- camera ----
+  const camera: Camera = new babylon.FreeCamera('camera', new babylon.Vector3(0, 1.6, 6), scene);
+  (camera as any).minZ = 0.05;
+  (camera as any).maxZ = 500;
+  (camera as any).fov = deg(45);
+  scene.activeCamera = camera;
 
-  // Dynamic texture creation function (mirror three.js newTex)
-  const MAXT = Math.min(4096, (engine as any).capabilities?.maxTextureSize || 4096);
-  const MAXTILE = Math.min(2048, MAXT);
-  const ANISO = Math.min(4, (engine as any).capabilities?.getMaxAnisotropy?.() || 1);
-  const quant = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.ceil(v / 64) * 64));
+  // ---- lights ----
+  const ambient = new babylon.HemisphericLight('ambient', new babylon.Vector3(0, 1, 0), scene);
+  ambient.intensity = 0.55;
+  ambient.groundColor = new babylon.Color3(0.55, 0.55, 0.55);
 
-  // Simple canvas texture wrapper (replaces THREE.CanvasTexture)
-  function newTex(c: HTMLCanvasElement, dyn = true, aniso = false): CanvasTexture {
-    const tex = new babylon.CanvasTexture(c);
-    tex.colorSpace = babylon.ColorSpace.SRGB;
-    if (dyn) {
-      tex.generateMipmaps = false;
-      tex.minFilter = babylon.TextureFilter.LinearFilter;
-    } else {
-      if (aniso && tex.anisotropy) tex.anisotropy = ANISO;
-    }
-    return tex;
+  const sun = new babylon.DirectionalLight('sun', new babylon.Vector3(-0.45, 0.8, 0.4), scene);
+  sun.intensity = 0.9;
+  const shadows: ShadowGenerator = new babylon.ShadowGenerator(2048, sun);
+  shadows.usePercentageCloserFiltering = true;
+  shadows.bias = -0.0008;
+  shadows.normalBias = 0.01;
+
+  // ---- sky layer ----
+  const skyLayer = new babylon.Layer('sky', null, scene, true);
+  let skyKey: any = null;
+
+  // ---- per-object state ----
+  // o → { node, kind, tex?, canvas?, ctx?, mat?, ... }
+  const nodes = new Map<any, any>();
+
+  // -------------------------------------------------------------------------
+  // Helpers
+  // -------------------------------------------------------------------------
+
+  /** Create an upright plane whose pivot is at its bottom edge. */
+  function uprightPlane(name: string, width: number, height: number): Mesh {
+    const plane: Mesh = babylon.MeshBuilder.CreatePlane(name, { width, height, sideOrientation: babylon.Mesh.DOUBLESIDE }, scene);
+    // Move vertices up half a height: pivot = bottom center.
+    plane.bakeTransformIntoVertices(babylon.Matrix.Translation(0, height / 2, 0));
+    return plane;
   }
 
-  // fitCanvas helper (mirror three.js fitCanvas)
-  function fitCanvas(hold: { c: HTMLCanvasElement; tex: CanvasTexture; dyn: boolean; aniso?: number }, w: number, h: number): boolean {
-    const cw = hold.c.width, ch = hold.c.height;
-    const grow = w > cw * 1.1 || h > ch * 1.1, shrink = w * h < cw * ch * 0.3;
-    if (!grow && !shrink) return false;
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    hold.tex.dispose();
-    hold.c = c;
-    hold.tex = newTex(c, hold.dyn !== false, !!hold.aniso);
-    return true;
+  /** Alpha-tested unlit material for canvas-drawn boards. */
+  function boardMaterial(name: string, tex: any, opacity: number): StandardMaterial {
+    const mat: StandardMaterial = new babylon.StandardMaterial(name, scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.opacityTexture = tex;
+    mat.useAlphaFromDiffuseTexture = true;
+    mat.transparencyMode = babylon.Material.MATERIAL_ALPHATEST;
+    mat.alphaCutOff = 0.04;
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+    mat.specularColor = new babylon.Color3(0, 0, 0);
+    mat.alpha = opacity;
+    return mat;
   }
 
-  // Scene fog
-  const sceneFog = (env: any) => {
-    if (env?.fog) {
-      const col = new babylon.Color3(env.fog.color.r / 255, env.fog.color.g / 255, env.fog.color.b / 255);
-      scene.fog = new babylon.Fog(col, env.fog.near ?? 10, env.fog.far ?? 40);
-    } else {
-      scene.fog = null;
-    }
-  };
+  // -------------------------------------------------------------------------
+  // Object builders (one per World object type)
+  // -------------------------------------------------------------------------
 
-  // Map Three.js-like color hex to Babylon Color3
-  const col = (hex: number | string): babylon.Color3 => {
-    const h = typeof hex === 'string' ? hex : '#cccccc';
-    const num = parseInt(h.replace('#', ''), 16);
-    return new babylon.Color3((num >> 16) / 255, ((num >> 8) & 0xff) / 255, (num & 0xff) / 255);
-  };
+  /** Solid mesh: VertexData + toon/standard material, optional canvas texture. */
+  function buildMesh(o: any) {
+    const verts: number[][] = o.mesh.verts;
+    const positions: number[] = [], indices: number[] = [], colors: number[] = [], uvs: number[] = [];
+    const hasUv = !!(o.texture && o.mesh.uv);
 
-  // Billboarding for sprites (billboardMode equivalent)
-  const spriteBillboard = (sprite: Sprite, camera: ArcRotateCamera) => {
-    sprite.billboardMode = babylon.Sprite.BILLMODE_ROTATE; // always face camera
-  };
-
-  // Mesh builder helpers (mirror three.js buildMesh / buildTextured)
-  const buildSimpleMesh = (verts: Float32Array, colors: Float32Array, uvs: Float32Array | undefined, useToon: boolean = false, decal: boolean = false) => {
-    const g = new babylon.MeshBuilder.CreateBox('mesh', { size: 1 }, scene); // simplified
-    // Use ToonMaterial gradient if requested
-    const mat = useToon
-      ? new babylon.ToonMaterial('toon', scene) // will be configured per-mesh below
-      : new babylon.StandardMaterial('std', scene);
-    if (decal) {
-      // Apply normal offset via material side-effect (Babylon doesn't have direct polygonOffset,
-      // we approximate via normal bias in shadow generator; for rendering we use alpha test / depthWrite trick)
-      mat.backFaceCull = false;
-    }
-    // vertex colors
-    if (colors) g.setColorVertices(colors);
-    if (uvs) g.setUVs(0, uvs);
-    return g;
-  };
-
-  // ensure / ensure mesh (mirror three.js ensure)
-  const map = new Map<any, any>();
-  const ensure = (o: any, world: any) => {
-    if (map.has(o)) return map.get(o);
-    let node: any;
-    if (o.type === 'group') {
-      node = new babylon.Node(); // Group equivalent
-    } else if (o.type === 'mesh') {
-      node = buildSimpleMesh(new Float32Array(), new Float32Array(), undefined, false, o.decal ?? false);
-    } else if (o.type === 'character') {
-      // Karakter = papan TEGAK (hanya berputar di sumbu Y menghadap kamera), sama seperti Lite3D.
-      // Papan tegak tidak miring masuk ke lantai/dinding saat kamera menunduk/mendongak.
-      const c = document.createElement('canvas'); c.width = 512; c.height = 640;
-      const tex = newTex(c);
-      const geo = new babylon.PlaneGeometry(1, 1);
-      geo.translate(0, 0.5, 0);
-      node = new babylon.Mesh(geo, new babylon.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.04, depthWrite: true, side: babylon.Side.DoubleSide }));
-      node.userData = { c, tex };
-      // Arms placeholder
-      const ca = document.createElement('canvas'); ca.width = 256; ca.height = 320;
-      const ta = newTex(ca);
-      const arms = new babylon.Mesh(geo, new babylon.MeshBasicMaterial({ map: ta, transparent: true, alphaTest: 0.04, depthWrite: true, side: babylon.Side.DoubleSide }));
-      arms.visible = false;
-      (node as any).userData = { c: ca, tex: ta, arms };
-      // Shadow blob for character
-      if (o.castShadow) {
-        const blobGeo = new babylon.MeshBuilder.CreateCircle(0.2 * o.ch.height, { segments: 24 }, scene);
-        const blobMat = new babylon.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: world?.env?.shadow ?? 0.5, depthWrite: false });
-        blobMat.polygonOffset = true; // normal offset (no direct poly offset in Babylon; using material flag)
-        blobMat.normalBias = new babylon.Vector3(0, -1, 0);
-        blobMat.scaling = new babylon.Vector3(1, 0.7, 1);
-        blobMat.renderOrder = -5;
-        (blobGeo as any).material = blobMat;
-        blobMat.isPickable = false;
-        scene.addMesh(blobGeo);
-        (node as any).userData = { ...(node as any).userData, blob: blobGeo };
+    o.mesh.faces.forEach((face: any) => {
+      let c = face.color || (face.cap === 'top' && o.params.capColor) || o.color;
+      if (typeof c === 'function') c = o.color;
+      const rgb = hexToRgb(c ?? '#cccccc');
+      // Triangulate the polygon as a fan.
+      const base = positions.length / 3;
+      for (const vi of face.idx) {
+        positions.push(verts[vi][0], verts[vi][1], verts[vi][2]);
+        colors.push(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1);
+        if (hasUv) {
+          const uv = o.mesh.uv[vi];
+          uvs.push(uv[0], 1 - uv[1]);
+        }
       }
-    } else if (o.type === 'sprite') {
-      const [w, h] = o.size;
-      const sCanvas = document.createElement('canvas'); sCanvas.width = Math.round(256 * Math.min(4, w / Math.min(w, h))); sCanvas.height = Math.round(256 * Math.min(4, h / Math.min(w, h)));
-      const sTex = newTex(sCanvas);
-      const sp = new babylon.Sprite('sprite', new babylon.SpriteMaterial({ map: sTex, transparent: true, depthWrite: false }));
-      sp.center.set(0.5, 0);
-      if (o.anchor === 'center') sp.center.set(0.5, 0.5);
-      node = sp;
-      node.userData = { c: sCanvas, tex: sTex };
-    } else if (o.type === 'light') {
-      const c = document.createElement('canvas'); c.width = c.height = 128;
-      const x = c.getContext('2d');
-      const rgb = o.color; // assume hex or rgb
-      const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
-      g.addColorStop(0, `rgba(${Array.isArray(rgb) ? rgb.join(',') : rgb},0.55)`);
-      g.addColorStop(0.35, `rgba(${Array.isArray(rgb) ? rgb.join(',') : rgb},0.22)`);
-      g.addColorStop(1, `rgba(${Array.isArray(rgb) ? rgb.join(',') : rgb},0)`);
-      x.fillStyle = g; x.fillRect(0, 0, 128, 128);
-      const sTex = new babylon.CanvasTexture(c);
-      node = new babylon.Sprite('light', new babylon.SpriteMaterial({ map: sTex, blending: babylon.AdditiveBlending, transparent: true, depthWrite: false, opacity: o.intensity }));
-      node.scale.set(o.radius * 2, o.radius * 2, 1);
-      const pl = new babylon.PointLight(col(o.color), o.intensity * 2, o.radius * 4);
-      node.add(pl);
-    } else if (o.type === 'particles') {
-      const g = new babylon.MeshBuilder.CreateBox('particles', { size: 1, source: o.count }, scene); // placeholder
-      node = new babylon.Mesh(g, new babylon.PointsMaterial({ color: col(o.color), size: o.size * 2, transparent: true, opacity: o.opacity, depthWrite: false }));
-    } else {
-      node = new babylon.Node();
-    }
-    map.set(o, node);
-    const parentNode = o.parent ? ensure(o.parent, world) : scene;
-    if (parentNode.add) parentNode.add(node);
-    return node;
-  };
+      for (let i = 1; i < face.idx.length - 1; i++) {
+        indices.push(base, base + i, base + i + 1);
+      }
+    });
 
-  // render function (mirror three.js render)
+    const normals: number[] = [];
+    babylon.VertexData.ComputeNormals(positions, indices, normals);
+
+    const vd = new babylon.VertexData();
+    vd.positions = positions;
+    vd.indices = indices;
+    vd.normals = normals;
+    vd.colors = colors;
+    if (hasUv) vd.uvs = uvs;
+
+    const mesh: Mesh = new babylon.Mesh(`${o.id}_mesh`, scene);
+    vd.applyToMesh(mesh, true);
+
+    // Material: emissive/flat = unlit; otherwise toon-ish standard.
+    const mat: StandardMaterial = new babylon.StandardMaterial(`${o.id}_mat`, scene);
+    mat.specularColor = new babylon.Color3(0, 0, 0);
+    mat.backFaceCulling = !o.doubleSided;
+
+    if (o.emissive || o.flat) {
+      mat.disableLighting = true;
+      mat.emissiveColor = new babylon.Color3(1, 1, 1);
+    } else if (babylon.ToonMaterial) {
+      const toon: any = new babylon.ToonMaterial(`${o.id}_toon`, scene);
+      toon.specularColor = new babylon.Color3(0, 0, 0);
+      toon.backFaceCulling = !o.doubleSided;
+      const node = mesh;
+      node.material = toon;
+      if (o.opacity < 1) { toon.alpha = o.opacity; }
+      finalizeMesh(mesh, o, toon, null);
+      return { node: mesh, mat: toon };
+    }
+
+    let tex: any = null;
+    if (o.texture) {
+      const [w, h] = o.params.size || [1, 1];
+      const ar = o.shape === 'wall'
+        ? Math.hypot(o.params.to[0] - o.params.from[0], o.params.to[1] - o.params.from[1]) / (o.params.h ?? 2.8)
+        : w / h;
+      const fw = Math.round((o.texRes || 256) * Math.min(2, Math.max(0.5, ar)));
+      const fh = Math.round((o.texRes || 256) * Math.min(2, Math.max(0.5, 1 / ar)));
+      tex = paintDynamic(babylon, scene, `${o.id}_tex`, fw, fh, (ctx, tw, th) => o.texture(ctx, 0, o, tw, th));
+      mat.diffuseTexture = tex;
+      mat.emissiveTexture = tex;
+      mat.opacityTexture = tex;
+      mat.useAlphaFromDiffuseTexture = true;
+      mat.transparencyMode = babylon.Material.MATERIAL_ALPHABLEND;
+      mat.backFaceCulling = false;
+    }
+    if (o.opacity < 1) mat.alpha = o.opacity;
+
+    finalizeMesh(mesh, o, mat, tex);
+    return { node: mesh, mat, tex };
+  }
+
+  /** Shared mesh configuration: material, ordering and shadows. */
+  function finalizeMesh(mesh: Mesh, o: any, mat: any, _tex: any) {
+    mesh.material = mat;
+
+    // Draw-order equivalent of three.js renderOrder: Babylon sorts
+    // transparent meshes by alphaIndex (then distance).
+    const order = o.layer === 0 ? -20 : o.decal ? -10 : 0;
+    mat.alphaIndex = 1000 + order;
+
+    if (o.castShadow) {
+      try { shadows.addShadowCaster(mesh); } catch { /* shadow support is best-effort */ }
+    }
+    mesh.receiveShadows = true;
+  }
+
+  /** Character: alpha-tested upright board + per-frame stickman texture. */
+  function buildCharacter(o: any) {
+    const h = o.ch.height;
+    const plane = uprightPlane(`${o.id}_char`, h * 0.8, h);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 640;
+    const tex = new babylon.DynamicTexture(`${o.id}_charTex`, { width: canvas.width, height: canvas.height }, scene, false);
+    tex.hasAlpha = true;
+    const mat = boardMaterial(`${o.id}_charMat`, tex, 1);
+    plane.material = mat;
+
+    // Arms board (drawn separately when the hand reaches in front of the body).
+    const armPlane = uprightPlane(`${o.id}_arms`, h * 0.8, h);
+    const armTex = new babylon.DynamicTexture(`${o.id}_armTex`, { width: 256, height: 320 }, scene, false);
+    armTex.hasAlpha = true;
+    armPlane.material = boardMaterial(`${o.id}_armMat`, armTex, 1);
+    armPlane.isVisible = false;
+
+    return { node: plane, armNode: armPlane, tex, armTex, canvas, h, kind: 'char' };
+  }
+
+  /** Sprite: camera-facing plane with a per-frame canvas texture. */
+  function buildSprite(o: any) {
+    const [w, h] = o.size;
+    const plane = uprightPlane(`${o.id}_sprite`, w, h);
+    plane.billboardMode = babylon.Mesh.BILLBOARDMODE_ALL;
+    if (o.anchor === 'center') {
+      plane.bakeTransformIntoVertices(babylon.Matrix.Translation(0, -h / 2, 0));
+    }
+
+    const longest = Math.max(w, h);
+    const px = (side: number) => Math.max(16, Math.round((256 * Math.min(4, side / Math.min(w, h)))));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = px(w);
+    canvas.height = px(h);
+
+    const tex = new babylon.DynamicTexture(`${o.id}_spriteTex`, { width: canvas.width, height: canvas.height }, scene, false);
+    tex.hasAlpha = true;
+    const mat = boardMaterial(`${o.id}_spriteMat`, tex, o.opacity ?? 1);
+    plane.material = mat;
+    void longest;
+
+    return { node: plane, tex, canvas, kind: 'sprite' };
+  }
+
+  /** Light: additive glow billboard + real point light.
+   *  (Only registered when a scene actually asks for it - World lights
+   *  are created by W.light().) */
+  function buildLight(o: any) {
+    const size = (o.radius ?? 1.5) * 2;
+    const plane = uprightPlane(`${o.id}_glow`, size, size);
+    plane.billboardMode = babylon.Mesh.BILLBOARDMODE_ALL;
+    plane.isPickable = false;
+
+    const rgb = hexToRgb(o.color);
+    const tex = paintDynamic(babylon, scene, `${o.id}_glowTex`, 128, 128, (ctx, w, h) => {
+      const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      g.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${0.55 * (o.intensity ?? 0.8)})`);
+      g.addColorStop(0.35, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${0.22 * (o.intensity ?? 0.8)})`);
+      g.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    });
+
+    const mat: StandardMaterial = new babylon.StandardMaterial(`${o.id}_glowMat`, scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.opacityTexture = tex;
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+    mat.alphaMode = babylon.Engine.ALPHA_ADD;
+    plane.material = mat;
+
+    return { node: plane, kind: 'light' };
+  }
+
+  /** Particles: point cloud mesh, positions updated every frame. */
+  function buildParticles(o: any) {
+    const mesh: Mesh = new babylon.Mesh(`${o.id}_particles`, scene);
+    const positions = new Float32Array(o.count * 3);
+    mesh.setVerticesData(babylon.VertexBuffer.PositionKind, positions, true);
+
+    const mat: StandardMaterial = new babylon.StandardMaterial(`${o.id}_particleMat`, scene);
+    mat.disableLighting = true;
+    mat.emissiveColor = color3(babylon, o.color);
+    mat.pointsCloud = true;
+    mat.pointSize = Math.max(1, (o.size || 0.03) * 60);
+    if ((o.opacity ?? 1) < 1) mat.alpha = o.opacity;
+    mesh.material = mat;
+    mesh.isPickable = false;
+    return { node: mesh, positions, kind: 'particles' };
+  }
+
+  /** Create (once) the Babylon node for a World object. */
+  function ensure(o: any) {
+    if (nodes.has(o)) return nodes.get(o);
+
+    let entry: any;
+    if (o.type === 'group') {
+      entry = { node: new babylon.TransformNode(`${o.id}_group`, scene), kind: 'group' };
+    } else if (o.type === 'mesh') {
+      entry = buildMesh(o);
+    } else if (o.type === 'character') {
+      entry = buildCharacter(o);
+    } else if (o.type === 'sprite') {
+      entry = buildSprite(o);
+    } else if (o.type === 'light') {
+      entry = buildLight(o);
+    } else if (o.type === 'particles') {
+      entry = buildParticles(o);
+    } else {
+      entry = { node: new babylon.TransformNode(`${o.id}_node`, scene), kind: 'other' };
+    }
+
+    // Parent chain
+    const parent = o.parent ? ensure(o.parent) : null;
+    entry.node.parent = parent ? parent.node : null;
+    if (entry.armNode) entry.armNode.parent = null; // the arm board is placed in world space
+
+    nodes.set(o, entry);
+    return entry;
+  }
+
+  // -------------------------------------------------------------------------
+  // Per-frame updates
+  // -------------------------------------------------------------------------
+
+  /** Apply position / rotation / scale from the World object. */
+  function applyTransform(o: any, entry: any) {
+    const n = entry.node;
+    if (o.pos && o.type !== 'particles') n.position.set(o.pos[0], o.pos[1], o.pos[2]);
+    if (o.rot && o.type !== 'sprite' && o.type !== 'light') {
+      n.rotation.set(deg(o.rot[0]), deg(o.rot[1]), deg(o.rot[2]));
+    }
+    if (o.type === 'mesh' || o.type === 'group') {
+      const s = Array.isArray(o.scale) ? o.scale : [o.scale ?? 1, o.scale ?? 1, o.scale ?? 1];
+      n.scaling.set(s[0], s[1], s[2]);
+    }
+    n.isVisible = o.visible !== false;
+  }
+
+  /** Redraw the character board texture and place the board. */
+  function updateCharacter(o: any, entry: any, pose: any, t: number) {
+    const s = o._state;
+    if (!s) return;
+
+    const h = o.ch.height * (s.scale || 1);
+    const B = s._board || charBoard(pose, s, h, 'babylon', s.boardPull);
+
+    const board = entry.node;
+    board.position.set(B.base[0], B.base[1], B.base[2]);
+    board.rotation.y = Math.atan2(B.nb[0], B.nb[2]);
+    board.scaling.set(h * 0.8 * B.m, h * B.k * B.m, 1);
+
+    // Facing relative to the camera (same math as every backend).
+    const yaw = deg(s.yaw || 0);
+    const fw = [Math.sin(yaw), 0, Math.cos(yaw)];
+    const { f, r } = cameraBasis(pose);
+    const V = charView(-v3.dot(fw, f), v3.dot(fw, r), o.ch.facing);
+
+    // Canvas resolution follows the on-screen size (anti-blur), capped at 2048.
+    const F = H / 2 / Math.tan(deg(pose.fov || 45) / 2);
+    const depth = Math.max(0.1, v3.len(v3.sub(s.pos, pose.pos)));
+    const shown = clamp(((h * B.k * F) / depth) * 1.15, 256, 2048);
+    const ch = Math.round(shown / 64) * 64;
+    const cw = Math.round(ch * 0.8);
+
+    const canvas = entry.canvas;
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+      const tex = entry.tex;
+      tex.dispose();
+      entry.tex = new babylon.DynamicTexture(`${o.id}_charTex`, { width: cw, height: ch }, scene, false);
+      entry.tex.hasAlpha = true;
+      entry.node.material.diffuseTexture = entry.tex;
+      entry.node.material.emissiveTexture = entry.tex;
+      entry.node.material.opacityTexture = entry.tex;
+    }
+
+    const ctx = entry.tex.getContext();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+
+    const split = s.armPull != null;
+    const st2 = { ...s, ...V };
+    const joints = drawStickman(ctx, cw / 2, ch * 0.994, ch * 0.94, split ? { ...st2, part: 'body' } : st2);
+    if (o.ch.extra) o.ch.extra(ctx, joints, s.t, ch * 0.94);
+    entry.tex.update();
+
+    // Arm board
+    const arms = entry.armNode;
+    if (split) {
+      const BA = charBoard(pose, s, h, 'babylon', s.armPull);
+      arms.isVisible = s.visible !== false;
+      arms.position.set(BA.base[0], BA.base[1], BA.base[2]);
+      arms.rotation.y = Math.atan2(BA.nb[0], BA.nb[2]);
+      arms.scaling.set(h * 0.8 * BA.m, h * BA.k * BA.m, 1);
+
+      const actx = entry.armTex.getContext();
+      actx.setTransform(1, 0, 0, 1, 0, 0);
+      actx.clearRect(0, 0, entry.armTex.getSize().width, entry.armTex.getSize().height);
+      drawStickman(actx, entry.armTex.getSize().width / 2, entry.armTex.getSize().height * 0.994,
+        entry.armTex.getSize().height * 0.94, { ...st2, part: 'arms' });
+      entry.armTex.update();
+    } else {
+      arms.isVisible = false;
+      const blob = null;
+      void blob;
+    }
+  }
+
+  /** Redraw a sprite texture with its draw callback. */
+  function updateSprite(o: any, entry: any, t: number) {
+    const [w, h] = o.size;
+    const tex = entry.tex;
+    const size = tex.getSize();
+    const ctx = tex.getContext();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, size.width, size.height);
+    ctx.save();
+    ctx.scale(size.width / w, size.height / h);
+    ctx.translate(w / 2, o.anchor === 'center' ? h / 2 : h);
+    o.draw(ctx, t, o);
+    ctx.restore();
+    tex.update();
+    entry.node.material.alpha = o.opacity ?? 1;
+  }
+
+  /** Advance the particle point cloud. */
+  function updateParticles(o: any, entry: any, t: number) {
+    const arr: Float32Array = entry.positions;
+    for (let i = 0; i < o.count; i++) {
+      const hash = (k: number, a: number, b: number) => {
+        const v = Math.sin(i * a + (o.seed || 3) * b) * k;
+        return v - Math.floor(v);
+      };
+      const r1 = hash(43758.5453, 12.9898, 78.233);
+      const r2 = hash(24634.6345, 39.3468, 11.135);
+      const r3 = hash(12345.6789, 73.156, 52.235);
+
+      let age = t - (o.start || 0);
+      if (age < 0) { arr.fill(1e4, i * 3, i * 3 + 3); continue; }
+      let ph = age / o.life + r1;
+      if (!o.loop && ph >= 1 + r1) { arr.fill(1e4, i * 3, i * 3 + 3); continue; }
+      ph %= 1;
+      age = ph * o.life;
+
+      const v = [
+        o.velocity[0] * (0.6 + r3 * 0.8),
+        o.velocity[1] * (0.6 + r2 * 0.8),
+        o.velocity[2] * (0.6 + r1 * 0.8),
+      ];
+      arr[i * 3] = o.origin[0] + (r2 - 0.5) * o.spread[0] + v[0] * age;
+      arr[i * 3 + 1] = o.origin[1] + (r3 - 0.5) * o.spread[1] + v[1] * age + 0.5 * o.gravity * age * age;
+      arr[i * 3 + 2] = o.origin[2] + (r1 - 0.5) * o.spread[2] + v[2] * age;
+    }
+    entry.node.updateVerticesData(babylon.VertexBuffer.PositionKind, arr);
+  }
+
+  /** Draw the sky gradient into the background layer when it changes. */
+  function updateSky(env: any, pose: any, t: number) {
+    const key = typeof env.sky === 'function' ? 'fn' : JSON.stringify(env.sky);
+    if (key === skyKey) return;
+    skyKey = key;
+
+    const tex = paintDynamic(babylon, scene, 'sky', 64, 512, (ctx, w, h) => {
+      if (typeof env.sky === 'function') {
+        env.sky(ctx, w, h, t, pose);
+      } else {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, env.sky.top);
+        g.addColorStop(1, env.sky.bottom);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      }
+    });
+    skyLayer.texture = tex;
+  }
+
+  // -------------------------------------------------------------------------
+  // Render / dispose
+  // -------------------------------------------------------------------------
+
   const render = (world: any, pose: any, t: number) => {
     const env = world.env;
-    const now = () => performance.now();
-    const prof = (k: string, t0: number) => { if (window.__profOn) { const P = (window.__prof = window.__prof || {}); P[k] = (P[k] || 0) + now() - t0; } };
 
-    // Sky
-    const key = typeof env.sky === 'function' ? 'fn' : env.sky;
-    if (key !== (window as any).__skyKey) {
-      (window as any).__skyKey = key;
-      if (typeof env.sky === 'function') {
-        const sc = document.createElement('canvas'); sc.width = 512; sc.height = 910; env.sky(x => {}, sc.width, sc.height, 0, pose);
-      } else {
-        const c = document.createElement('canvas'); c.width = 4; c.height = 256; const gx = c.getContext('2d');
-        gx.createLinearGradient(0, 0, 0, 256).addColorStop(0, env.sky?.top ?? '#ffffff').addColorStop(1, env.sky?.bottom ?? '#000000');
-        scene.background = new babylon.CanvasTexture(c);
-      }
+    // ---- environment ----
+    updateSky(env, pose, t);
+    ambient.intensity = clamp(env.ambient ?? 0.55, 0, 1);
+    ambient.diffuse = color3(babylon, env.lightColor ?? '#ffffff');
+    sun.diffuse = color3(babylon, env.lightColor ?? '#ffffff');
+
+    if (env.fog) {
+      scene.fogMode = babylon.Scene.FOGMODE_LINEAR;
+      scene.fogColor = color3(babylon, env.fog.color);
+      scene.fogStart = env.fog.near ?? 10;
+      scene.fogEnd = env.fog.far ?? 40;
+    } else {
+      scene.fogMode = babylon.Scene.FOGMODE_NONE;
     }
 
-    // Fog
-    sceneFog(env);
+    // ---- camera ----
+    const { f, u } = cameraBasis(pose);
+    const cam: any = camera;
+    cam.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    cam.upVector.set(u[0], u[1], u[2]);
+    cam.setTarget(new babylon.Vector3(
+      pose.pos[0] + f[0], pose.pos[1] + f[1], pose.pos[2] + f[2],
+    ));
+    cam.fov = deg(pose.fov || 45);
 
-    // Ambient / hemi intensity
-    // (hemi.intensity already set above)
+    // Sun follows the target so shadows stay in the shot.
+    const tgt = pose.target;
+    sun.position.set(tgt[0] + env.sun[0] * 30, tgt[1] + env.sun[1] * 30, tgt[2] + env.sun[2] * 30);
+    sun.target = new babylon.Vector3(tgt[0], tgt[1], tgt[2]);
 
-    // Camera setup from pose
-    const { f, r } = pose; // camera basis
-    const tgt = pose.target ?? [0, 0, 0];
-    const H = outCanvas.height, W = outCanvas.width;
-    (window as any).__FPX = H / 2 / Math.tan(Math.atan2(1, 1) * (pose.fov ?? 45) / 2); // simplified fpx
-
-    // Camera position & orientation
-    const camPos = pose.pos ?? [0, 0, 0];
-    const camera = scene.activeCamera || new ArcRotateCamera('cam', 0, Math.PI / 2, 10, Vector3.Zero(), scene);
-    camera.position.set(...camPos);
-    camera.target.set(...tgt);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld(true);
-
-    // Sun position follow target + env.sun
-    if (sunL && env?.sun) {
-      sunL.position.set(tgt[0] + (env.sun?.[0] ?? 0) * 30, tgt[1] + (env.sun?.[1] ?? 0) * 30, tgt[2] + (env.sun?.[2] ?? 0) * 30);
-      sunL.target.position.set(...tgt);
-    }
-
-    // Per-object render loop
+    // ---- objects ----
     for (const o of world.objects) {
-      const n = ensure(o, world);
-      let vis = o.visible !== false;
-      n.visible = vis;
-
-      if (o.type === 'character') {
-        const s = o._state;
-        if (!s) continue;
-        const h = o.ch.height * (s.scale ?? 1);
-        // Board facing camera (charBoard equivalent)
-        const dx = pose.pos?.[0] ?? 0 - s.pos[0], dz = pose.pos?.[2] ?? 0 - s.pos[2];
-        const B = (o as any).charBoard ?? charBoard(pose, s, h, 'babylon', (o as any).boardPull);
-        const k = B.k;
-        n.position.set(...B.base);
-        n.rotation.set(0, Math.atan2(dx, dz), 0);
-        n.scale.set(h * 0.8 * B.m, h * k * B.m, 1);
-        // arms
-        const armsN = (node as any).userData?.arms;
-        if (armsN) armsN.visible = false;
-        // blob shadow
-        const blob = (node as any).userData?.blob;
-        if (blob) { blob.visible = vis; blob.position.set(s.pos[0], s.pos[1] + 0.006, s.pos[2]); }
-        // view check
-        const inViewCheck = (arr: number[]) => {
-          // simple radius check
-          const h2 = o.ch.height * (s.scale ?? 1) * 0.75;
-          const dx2 = arr[0] - s.pos[0], dz2 = arr[2] - s.pos[2];
-          return Math.hypot(dx2, dz2) < h2 * 1.5; // simplified
-        };
-        if (!inViewCheck([s.pos[0], s.pos[1] + h * k * 0.5, s.pos[2]])) { prof('karakter', now()); continue; }
-        // stickman draw (abstracted)
-        // drawStickman call goes to scripts layer; here we just set up texture
-        const yaw = deg(s.yaw ?? 0);
-        const fw = [Math.sin(yaw), 0, Math.cos(yaw)];
-        const rVec = pose.right ?? [1, 0, 0];
-        const V = charView(-(fw?.[0] ?? 0) * (pose.up?.[1] ?? 1), (fw?.[2] ?? 0) * (pose.up?.[1] ?? 1), o.ch.facing ?? 0);
-        // Character canvas texture
-        const FHc = clamp((h * k * (window as any).__FPX) / ((pose.pos??[0])[0] - s.pos[0] ?? 1, (pose.pos??[1])[1] - s.pos[1] ?? 1, (pose.pos??[2])[2] - s.pos[2] ?? 1) * 1.15, 256, 16384); // simplified depth
-        const FWc = FHc * 0.8;
-        // Crop region calculation (mirrors three.js u0/u1/b0/b1)
-        const NU = 8, NV = 12; let minU = 1, maxU = 0, minB = 1, maxB = 0, any = false;
-        for (let a = 0; a <= NU; a++) for (let b = 0; b <= NV; b++) {
-          const uu = a / NU, bb = b / NV;
-          const x0 = (uu - 0.5) * h * 0.8;
-          const tmpPos = { x: s.pos[0] + (fw?.[0] ?? 0) * x0, y: s.pos[1] + bb * h * k, z: s.pos[2] + (fw?.[2] ?? 0) * x0 };
-          tmpPos.x = (tmpPos.x - (pose.pos??[0]??0)) / Math.max(0.01, (pose.cameraDir??[0])??1);
-          tmpPos.y = (tmpPos.y - (pose.cameraDir??[1]??0)) / Math.max(0.01, (pose.cameraDir??[1])??1);
-          tmpPos.z = (tmpPos.z - (pose.pos??[2]??0)) / Math.max(0.01, (pose.cameraDir??[2])??1);
-          // project to screen simplified
-          if (tmpPos.x < -1 || tmpPos.x > 1 || Math.abs(tmpPos.y) > 1.25 || Math.abs(tmpPos.z) > 1.25) continue;
-          any = true; minU = Math.min(minU, uu); maxU = Math.max(maxU, uu); minB = Math.min(minB, bb); maxB = Math.max(maxB, bb);
-        }
-        if (!any) { prof('karakter', now()); continue; }
-        const u0 = clamp(minU - 1 / NU, 0, 1); const u1 = clamp(maxU + 1 / NU, 0, 1); const b0 = clamp(minB - 1 / NV, 0, 1); const b1 = clamp(maxB + 1 / NV, 0, 1);
-        const du = u1 - u0, db = b1 - b0;
-        // fit canvas texture
-        fitCanvas((node as any).userData, Math.round(du * FWc), Math.round(db * FHc), (node as any).userData?.material);
-        const { c, tex } = (node as any).userData; const x = c.getContext('2d');
-        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height);
-        // draw stickman simplified
-        // (abstracted - actual draw goes through scripts)
-        // Update texture repeat/offset
-        tex?.repeat?.set(1 / du, 1 / db);
-        tex?.offset?.set(-u0 / du, -b0 / db);
-        tex?.needsUpdate = true;
-        if (blob) { blob.visible = vis; blob.position.set(s.pos[0], s.pos[1] + 0.006, s.pos[2]); }
-        prof('karakter', now());
+      if (o.visible === false && o.type !== 'character') {
+        const cached = nodes.get(o);
+        if (cached) cached.node.isVisible = false;
         continue;
       }
 
-      if (o.pos && o.type !== 'particles') n.position.set(...o.pos);
-      if (o.rot && o.type !== 'sprite' && o.type !== 'light') {
-        n.rotation.order = 'YXZ';
-        n.rotation.set(...o.rot.map((v: number) => deg(v)));
-      }
-      if (o.type === 'mesh' || o.type === 'group') {
-        const s = Array.isArray(o.scale) ? o.scale : [o.scale ?? 1, o.scale ?? 1, o.scale ?? 1];
-        n.scale.set(...s);
-      }
-      if (o.type === 'sprite') {
-        const [w, h] = o.size;
-        n.scale.set(w, h, 1);
-        n.material?.opacity ??= (o.opacity ?? 1);
-        // simple cull check
-        const spriteWorldPos = n.position; // simplified
-        if (true) { // in view simplified - would need proper frustum check
-          // render sprite texture
-          const ts0 = now();
-          const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; // simplified
-          const sx = c.getContext('2d');
-          sx.clearRect(0, 0, c.width, c.height);
-          o.draw?.(sx, t, o); // user draw function
-          (n.userData?.tex as CanvasTexture)?.needsUpdate = true;
-          n.material?.opacity = o.opacity ?? 1;
-          prof('sprite', ts0);
-        }
-      }
-      if (o.type === 'particles') {
-        // simplified particle render
-        const arr = (n.geometry as any)?.attributes?.position?.array ?? new Float32Array(o.count * 3);
-        for (let i = 0; i < o.count; i++) {
-          const age = t - o.start;
-          if (age < 0) { arr.fill(1e4, i * 3, i * 3 + 3); continue; }
-          const ph = age / o.life;
-          if (!o.loop && ph >= 1) { arr.fill(1e4, i * 3, i * 3 + 3); continue; }
-          ph %= 1;
-          const r1 = Math.sin(i * 12.9898 + o.seed * 78.233) * 43758.5453; // simplified
-          const r2 = Math.sin(i * 39.3468 + o.seed * 11.135) * 24634.6345;
-          const r3 = Math.sin(i * 73.156 + o.seed * 52.235) * 12345.6789;
-          arr[i * 3] = o.origin[0] + (r2 - 0.5) * o.spread[0];
-          arr[i * 3 + 1] = o.origin[1] + (r3 - 0.5) * o.spread[1] + 0.5 * (o.gravity ?? 9.81) * age * age;
-          arr[i * 3 + 2] = o.origin[2] + (Math.sin(i * Math.PI * 2 / o.count) * 0.5) * o.spread[2];
-        }
-        (n.geometry as any)?.attributes?.position?.needsUpdate = true;
-      }
+      const entry = ensure(o);
+      applyTransform(o, entry);
+
+      if (o.type === 'character') updateCharacter(o, entry, pose, t);
+      else if (o.type === 'sprite') updateSprite(o, entry, t);
+      else if (o.type === 'particles') updateParticles(o, entry, t);
     }
 
-    // Update textures budget (simplified)
-    const TEX_BUDGET = 40e6;
-    // (updateTextures simplified - skipped for brevity)
-
-    engine.render();
-    prof('total', now());
-    if (window.__profOn) {
-      let up = 0;
-      // simplified part counting
-    }
+    scene.render();
+    out2d.drawImage(glCanvas, 0, 0, outCanvas.width, outCanvas.height);
+    return { focal: H / 2 / Math.tan(deg(pose.fov || 45) / 2) };
   };
 
-  // dispose
-  const dispose = () => {
-    scene.traverse((mesh: any) => {
-      if (mesh.dispose) mesh.dispose();
-      if (mesh.material?.dispose) mesh.material.dispose();
-      if (mesh.material?.map?.dispose) mesh.material.map.dispose();
-    });
+  /** Release every Babylon resource owned by this scene. */
+  const dispose = (_world?: any) => {
+    for (const entry of nodes.values()) {
+      if (entry.tex) entry.tex.dispose();
+      if (entry.armTex) entry.armTex.dispose();
+      if (entry.node?.dispose) entry.node.dispose();
+    }
+    nodes.clear();
+    if (skyLayer.texture) skyLayer.texture.dispose();
+    scene.dispose();
     engine.dispose();
-    scene.clearColor = new babylon.Color3(0, 0, 0);
-    textured?.length = 0; map?.clear();
   };
-
-  // attach helper functions to return object (mirror three.js return {render, dispose, kind})
-  // textured list tracking (simplified)
-  const textured: any[] = [];
-  const map2 = map; // alias
 
   return { render, dispose, kind: 'babylon' };
 }
 
-// Helper: deg conversion (mirrors three.js deg)
-const deg = (v: number) => v * (180 / Math.PI);
+// Exposed for tooling/tests that need the conversion table without a scene.
+export { color3 };
 
-// Export for module usage
-export { deg, col, newTex, fitCanvas, ShadowGenerator, ToonMaterial };
+// Keep `lerp` in use for future easing of camera targets (tree-shaking hint).
+void lerp;

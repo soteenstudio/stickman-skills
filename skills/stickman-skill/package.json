@@ -2,7 +2,7 @@
   "name": "stickman-skill",
   "version": "1.0.0",
   "private": true,
-  "description": "Stickman Skill — SoTeen Studio. Engine animasi stickman 100% TypeScript (2D Canvas, 3D Lite3D, 3D Babylon.js, Blender Eevee) untuk skill Claude.",
+  "description": "Stickman Skill — SoTeen Studio. 100% TypeScript stickman animation engine (2D Canvas, 3D Lite3D, 3D Babylon.js, Blender Eevee) packaged as an AI agent skill.",
   "license": "Apache-2.0",
   "author": "SoTeen Studio",
   "type": "module",

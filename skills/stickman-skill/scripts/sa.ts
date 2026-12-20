@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /**
- * Stickman Skill (SoTeen Studio) — satu pintu untuk semua perintah (100% TypeScript).
+ * Stickman Skill (SoTeen Studio) - one entry point for every command (100% TypeScript).
  *
- *   node scripts/sa.ts check [--test]                     cek lingkungan (+ uji render nyata)
- *   node scripts/sa.ts blender [--test]                   deteksi Blender + uji render Eevee
- *   node scripts/sa.ts selftest [--babylon]               uji fondasi teknis lengkap (termasuk uji layer)
- *   node scripts/sa.ts layertest [--babylon] [--keep DIR] uji akurasi layer/occlusion
- *   node scripts/sa.ts layercompare [--n 40 --seed 5]     uji layer SELURUH layar Lite3D vs Babylon.js
- *   node scripts/sa.ts layerfuzz [--n 60 --seed 1]        uji ACAK layer (raycast)
- *   node scripts/sa.ts sharptest [--babylon] [--keep DIR] uji KETAJAMAN (anti-buram) close-up
- *   node scripts/sa.ts gaittest                           uji FISIKA jalan/lari
- *   node scripts/sa.ts holdtest                           uji tangan MEMEGANG/MERAIH (IK), papan & rambut
- *   node scripts/sa.ts perftest [--babylon]               uji KECEPATAN render adegan berat
- *   node scripts/sa.ts new <nama> --audio a.mp3 [--transcript t.json | --script naskah.txt]
+ *   node scripts/sa.ts check [--test]                     environment check (+ real render test)
+ *   node scripts/sa.ts blender [--test]                   detect Blender + Eevee render test
+ *   node scripts/sa.ts selftest [--babylon]               full technical foundation test (incl. layers)
+ *   node scripts/sa.ts layertest [--babylon] [--keep D]   layer/occlusion accuracy test
+ *   node scripts/sa.ts layercompare [--n 40 --seed 5]     full-screen layer test Lite3D vs Babylon.js
+ *   node scripts/sa.ts layerfuzz [--n 60 --seed 1]        random layer test (raycast)
+ *   node scripts/sa.ts sharptest [--babylon] [--keep D]   close-up SHARPNESS (anti-blur) test
+ *   node scripts/sa.ts gaittest                          walk/run PHYSICS test
+ *   node scripts/sa.ts holdtest                          HOLD/REACH hand IK, board & hair test
+ *   node scripts/sa.ts perftest [--babylon]               heavy-scene render SPEED test
+ *   node scripts/sa.ts new <name> --audio a.mp3 [--transcript t.json | --script script.txt]
  *                              [--aspect 9:16 --res 1080p --fps 30 --root DIR --backend blender|babylon|lite]
  *   node scripts/sa.ts words <project> --transcript t.json
  *   node scripts/sa.ts align <project> --audio audio/narration.mp3 --script script.txt
@@ -21,53 +21,51 @@
  *   node scripts/sa.ts build <project>                    storyboard.json → timeline.json
  *   node scripts/sa.ts stills <project> 1.2,4,9.5 [--overview] [--res 720p]
  *   node scripts/sa.ts render <project> [--scenes s02,s04] [--res 720p]
- *   node scripts/sa.ts encode <project> [--name judul] [--res 720p]
+ *   node scripts/sa.ts encode <project> [--name title] [--res 720p]
  *   node scripts/sa.ts qc <project> [--video file.mp4]
- *   node scripts/sa.ts make <project> [--res 720p] [--scenes s03] [--name judul] [--budget 270]
- *   node scripts/sa.ts preview <project>                  server pratinjau interaktif di browser
+ *   node scripts/sa.ts make <project> [--res 720p] [--scenes s03] [--name title] [--budget 270]
+ *   node scripts/sa.ts preview <project>                  interactive preview server in the browser
  *
- * Prasyarat: Node.js ≥ 22.18 (TypeScript native), FFmpeg, dan dependensi skill (`pnpm install`).
+ * Prerequisites: Node.js ≥ 22.18 (native TypeScript), FFmpeg, and the skill dependencies (`pnpm install`).
  */
+
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SKILL_ROOT, startServer, isMain, eprint } from './common.ts';
 
 type MainFn = (argv: string[]) => Promise<number> | number;
 
-const COMMANDS = 'check|blender|selftest|holdtest|gaittest|perftest|sharptest|layercompare|layerfuzz|layertest|' +
-  'new|words|captions|show|build|align|render|encode|qc|make|stills|preview';
+const HELP = `Stickman Skill (SoTeen Studio) - one entry point for every command.
 
-const HELP = `Stickman Skill (SoTeen Studio) — satu pintu untuk semua perintah.
-
-  node scripts/sa.ts check [--test]                     cek lingkungan (+ uji render nyata)
-  node scripts/sa.ts blender [--test]                   deteksi Blender + uji render Eevee (mode semi-realistis)
-  node scripts/sa.ts selftest [--babylon]               uji fondasi teknis lengkap (termasuk uji layer)
-  node scripts/sa.ts layertest [--babylon] [--keep DIR] uji akurasi layer/occlusion (lantai, dinding, karakter)
-  node scripts/sa.ts layercompare [--n 40 --seed 5]     uji layer SELURUH layar Lite3D vs Babylon.js
-  node scripts/sa.ts layerfuzz [--n 60 --seed 1]        uji ACAK layer (raycast) berbagai kondisi
-  node scripts/sa.ts sharptest [--babylon] [--keep DIR] uji KETAJAMAN (anti-buram) close-up karakter/poster/dinding
-  node scripts/sa.ts gaittest                           uji FISIKA jalan/lari (telapak menapak, tidak meluncur)
-  node scripts/sa.ts holdtest                           uji tangan MEMEGANG/MERAIH (IK), papan karakter, kepala & rambut
-  node scripts/sa.ts perftest [--babylon]               uji KECEPATAN render adegan berat (cegah perlambatan drastis)
-  node scripts/sa.ts new <nama> --audio a.mp3 [--transcript t.json | --script naskah.txt]
+  node scripts/sa.ts check [--test]                     environment check (+ real render test)
+  node scripts/sa.ts blender [--test]                   detect Blender + Eevee render test (semi-realistic mode)
+  node scripts/sa.ts selftest [--babylon]               full technical foundation test (incl. layer test)
+  node scripts/sa.ts layertest [--babylon] [--keep DIR] layer/occlusion accuracy (floor, wall, character)
+  node scripts/sa.ts layercompare [--n 40 --seed 5]     full-screen layer test Lite3D vs Babylon.js
+  node scripts/sa.ts layerfuzz [--n 60 --seed 1]        random layer test (raycast) across conditions
+  node scripts/sa.ts sharptest [--babylon] [--keep DIR] close-up SHARPNESS (anti-blur): character/poster/wall
+  node scripts/sa.ts gaittest                           walk/run PHYSICS (soles planted, no sliding)
+  node scripts/sa.ts holdtest                           hand HOLD/REACH (IK), character board, head & hair
+  node scripts/sa.ts perftest [--babylon]               heavy-scene render SPEED (catches drastic slowdown)
+  node scripts/sa.ts new <name> --audio a.mp3 [--transcript t.json | --script script.txt]
                                  [--aspect 9:16 --res 1080p --fps 30 --root DIR]
   node scripts/sa.ts words <project> --transcript t.json
-  node scripts/sa.ts align <project> --audio audio/narration.mp3 --script naskah.txt
+  node scripts/sa.ts align <project> --audio audio/narration.mp3 --script script.txt
   node scripts/sa.ts captions <project> [--max-words 2]
-  node scripts/sa.ts show <project> [--from 0 --to 20]   tabel kata+waktu untuk memilih titik potong adegan
+  node scripts/sa.ts show <project> [--from 0 --to 20]   word+time table for picking scene cuts
   node scripts/sa.ts build <project>                    storyboard.json → timeline.json
   node scripts/sa.ts stills <project> 1.2,4,9.5 [--overview] [--res 720p]
   node scripts/sa.ts render <project> [--scenes s02,s04] [--res 720p]
-  node scripts/sa.ts encode <project> [--name judul] [--res 720p]
+  node scripts/sa.ts encode <project> [--name title] [--res 720p]
   node scripts/sa.ts qc <project> [--video file.mp4]
-  node scripts/sa.ts make <project> [--res 720p] [--scenes s03] [--name judul]   pipeline lengkap
-  node scripts/sa.ts preview <project>                  server pratinjau interaktif di browser
+  node scripts/sa.ts make <project> [--res 720p] [--scenes s03] [--name title]   full pipeline
+  node scripts/sa.ts preview <project>                  interactive preview server in the browser
 
-Semua perintah memakai Node.js (TypeScript native) — tidak ada Python yang terlibat
-(kecuali skrip render Blender yang dijalankan di dalam Blender).
+Every command runs on Node.js (native TypeScript) - no Python is involved
+(except the Blender render script, which runs inside Blender).
 `;
 
-/** Peta perintah → modul (semua modul mengekspor `main(argv): Promise<number>`). */
+/** Command → module map (every module exports `main(argv): Promise<number>`). */
 const MODULES: Record<string, { mod: string; prepend?: string[] }> = {
   check: { mod: './check_env.ts' },
   new: { mod: './new_project.ts' },
@@ -83,17 +81,23 @@ const MODULES: Record<string, { mod: string; prepend?: string[] }> = {
   make: { mod: './make_video.ts' },
 };
 
-const TESTS = new Set(['selftest', 'holdtest', 'gaittest', 'perftest', 'sharptest', 'layercompare', 'layerfuzz', 'layertest']);
+const TESTS = new Set([
+  'selftest', 'holdtest', 'gaittest', 'perftest',
+  'sharptest', 'layercompare', 'layerfuzz', 'layertest',
+]);
 
+/** Serve the project and keep running until Ctrl+C. */
 async function preview(rest: string[]): Promise<number> {
   const projectArg = rest[0];
-  if (!projectArg) { eprint('pakai: sa.ts preview <project>'); return 1; }
+  if (!projectArg) { eprint('usage: sa.ts preview <project>'); return 1; }
+
   const { server, port } = await startServer(path.resolve(projectArg));
-  console.log(`Buka: http://127.0.0.1:${port}/skill/engine/player.html?project=/project/&preview=1  ` +
-    `(Ctrl+C untuk berhenti; Spasi = play/pause)`);
+  console.log(`Open: http://127.0.0.1:${port}/skill/engine/player.html?project=/project/&preview=1  ` +
+    '(Ctrl+C to stop; Space = play/pause)');
+
   await new Promise<void>((resolve) => {
-    const keep = setInterval(() => { /* jaga proses tetap hidup */ }, 3600_000);
-    const stop = () => { clearInterval(keep); server.close(); resolve(); };
+    const keepAlive = setInterval(() => { /* keep the event loop busy */ }, 3600_000);
+    const stop = () => { clearInterval(keepAlive); server.close(); resolve(); };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
   });
@@ -104,26 +108,31 @@ async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
   const rest = argv.slice(1);
+
   if (!cmd || cmd === '-h' || cmd === '--help') { console.log(HELP); return 0; }
 
+  // `stills` is sugar over render.ts.
   if (cmd === 'stills') {
-    if (rest.length < 2) { eprint('pakai: sa.ts stills <project> 1.0,2.5 [--overview]'); return 1; }
-    const { main: m } = await import('./render.ts');
-    return (await m([rest[0], '--stills', rest[1], ...rest.slice(2)])) ?? 0;
+    if (rest.length < 2) { eprint('usage: sa.ts stills <project> 1.0,2.5 [--overview]'); return 1; }
+    const { main: renderMain } = await import('./render.ts');
+    return (await renderMain([rest[0], '--stills', rest[1], ...rest.slice(2)])) ?? 0;
   }
+
   if (cmd === 'preview') return preview(rest);
 
+  // Test suites live in ../tests/<name>.ts.
   if (TESTS.has(cmd)) {
-    const { main: m } = await import(`../tests/${cmd}.ts`);
-    return (await m(rest)) ?? 0;
+    const { main: testMain } = await import(`../tests/${cmd}.ts`);
+    return (await testMain(rest)) ?? 0;
   }
 
   const entry = MODULES[cmd];
   if (!entry) {
-    eprint(`perintah tidak dikenal: ${cmd}\n`);
+    eprint(`unknown command: ${cmd}\n`);
     console.log(HELP);
     return 1;
   }
+
   const mod: { main: MainFn } = await import(entry.mod);
   return (await mod.main([...(entry.prepend ?? []), ...rest])) ?? 0;
 }

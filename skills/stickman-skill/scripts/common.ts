@@ -18,7 +18,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Browser, Page } from 'playwright';
 
-// ExperimentalWarning dari stripTypeScriptTypes tidak perlu dilihat user/AI (satu baris noise di stderr).
+// The ExperimentalWarning from stripTypeScriptTypes is one line of stderr noise
+// that neither the user nor the AI needs to see.
 const _emitWarning = process.emitWarning.bind(process);
 (process as unknown as { emitWarning: (w: unknown, ...r: unknown[]) => void }).emitWarning = (w, ...r) => {
   const msg = typeof w === 'string' ? w : String((w as Error)?.message ?? '');
@@ -72,7 +73,7 @@ export function run(cmd: string[], opts: { cwd?: string; capture?: boolean; time
     stdio: opts.capture ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit'],
     windowsHide: true, maxBuffer: 64 * 1024 * 1024,
   });
-  if (r.error) throw new Error(`gagal menjalankan ${cmd[0]}: ${r.error.message}`);
+  if (r.error) throw new Error(`failed to run ${cmd[0]}: ${r.error.message}`);
   const res: RunResult = { status: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   if (opts.check !== false && res.status !== 0) {
     throw new Error(`${cmd.join(' ')} → status ${res.status}\n${res.stderr || res.stdout}`.slice(0, 4000));
@@ -229,7 +230,7 @@ export async function launchBrowser(): Promise<Browser> {
   try {
     pw = await import('playwright');
   } catch (e) {
-    throw new Error('Playwright belum terpasang. Jalankan: pnpm install (di folder skill)\n' + String(e).slice(0, 200));
+    throw new Error('Playwright not installed. Run: pnpm install (in the skill folder)\n' + String(e).slice(0, 200));
   }
   try {
     return await pw.chromium.launch({ args: CHROME_ARGS });
@@ -268,7 +269,8 @@ export async function openPlayer(browser: Browser, port: number, width?: number 
   await page.waitForFunction('window.__ready === true', null, { timeout: 30000 });
   const opts: Record<string, unknown> = { skillBase: '/skill/' };
   if (width && height) { opts.width = width; opts.height = height; }
-  const info = await page.evaluate('o => window.__init(o)', opts);
+  // Function form: Playwright awaits the returned promise (string form does not).
+  const info = await page.evaluate((o) => (window as any).__init(o), opts);
   return { page, info, logs };
 }
 

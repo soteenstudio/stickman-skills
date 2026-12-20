@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /**
- * Sistem timeline & sinkronisasi audio.
+ * Timeline & audio synchronization system.
  *
- * Subcommand:
- *   words     <project> --transcript file.json      → words.json (waktu per kata) dari transkrip JSON
- *   captions  <project> [--max-words 2]             → captions.json (chunk 1–2 kata)
- *   show      <project> [--from 0 --to 999]          → tabel indeks kata + waktu (untuk memilih titik potong adegan)
- *   build     <project>                              → timeline.json dari storyboard.json (dikuantisasi ke frame)
+ * Subcommands:
+ *   words     <project> --transcript file.json      → words.json (per-word timing)
+ *   captions  <project> [--max-words 2]             → captions.json (1-2 word chunks)
+ *   show      <project> [--from 0 --to 999]          → word index + time table (for picking cut points)
+ *   build     <project>                              → timeline.json from storyboard.json (frame-quantized)
  *
- * Format transkrip yang didukung:
- *   - ElevenLabs: {"segments":[{"words":[{"text","start_time","end_time"}...]}]} (spasi & tag [..] diabaikan)
- *   - Whisper/umum: {"words":[{"word"|"text","start","end"}]} atau {"segments":[{"words":[...]}]} atau list kata.
+ * Supported transcript formats:
+ *   - ElevenLabs: {"segments":[{"words":[{"text","start_time","end_time"}...]}]} (spaces & [tags] ignored)
+ *   - Whisper/generic: {"words":[{"word"|"text","start","end"}]} or {"segments":[{"words":[...]}]} or a word list.
  */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { frameSize, isMain, loadJson, mediaDuration, saveJson, eprint } from './common.ts';
@@ -19,130 +20,147 @@ import { frameSize, isMain, loadJson, mediaDuration, saveJson, eprint } from './
 export interface Word { i: number; text: string; start: number; end: number }
 export interface Sentence { text: string; start: number; end: number; w0: number; w1: number }
 
-const PUNCT_END = /[.!?…]+["')\]]*$/;
-const PUNCT_SOFT = /[,;:—–-]+["')\]]*$/;
+const SENTENCE_END = /[.!?…]+["')\]]*$/;
+const SOFT_BREAK = /[,;:—–-]+["')\]]*$/;
 
-/** Pembulatan ala Python (round-half-to-even) — dipakai untuk kuantisasi frame. */
+/**
+ * Python-style rounding (half to even) - used for frame quantization so the
+ * timeline matches what the original pipeline produced.
+ */
 function pyRound(x: number): number {
-  const f = Math.floor(x);
-  const d = x - f;
-  if (d > 0.5) return f + 1;
-  if (d < 0.5) return f;
-  return f % 2 === 0 ? f : f + 1;
+  const floor = Math.floor(x);
+  const frac = x - floor;
+  if (frac > 0.5) return floor + 1;
+  if (frac < 0.5) return floor;
+  return floor % 2 === 0 ? floor : floor + 1;
 }
 
-/** Pembulatan ala Python `round(x, 3)`. */
+/** Python-style round(x, 3). */
 function round3(x: number): number {
   return pyRound(x * 1000) / 1000;
 }
 
-/** backend3d lama "three" diperlakukan sebagai alias "babylon". */
-function normBackend(v: unknown): unknown {
-  return v === 'three' ? 'babylon' : v;
+/** Legacy backend3d "three" is an alias of "babylon". */
+function normBackend(value: unknown): unknown {
+  return value === 'three' ? 'babylon' : value;
 }
 
-function wtxt(w: any): string {
-  return String(w?.text ?? w?.word ?? '').trim();
-}
+const wordText = (w: any): string => String(w?.text ?? w?.word ?? '').trim();
+const wordStart = (w: any): number => Number(w?.start_time ?? w?.start ?? 0);
+const wordEnd = (w: any): number => Number(w?.end_time ?? w?.end ?? wordStart(w));
 
-function wstart(w: any): number {
-  return Number(w?.start_time ?? w?.start ?? 0);
-}
-
-function wend(w: any): number {
-  return Number(w?.end_time ?? w?.end ?? wstart(w));
-}
-
+/** Parse any supported transcript JSON into a normalized word list. */
 export function parseTranscript(file: string): Word[] {
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+
   let raw: any[] = [];
   if (Array.isArray(data)) raw = data;
-  else if (data && Array.isArray(data.segments)) for (const s of data.segments) raw.push(...(s?.words ?? []));
-  else if (data && Array.isArray(data.words)) raw = data.words;
+  else if (data && Array.isArray(data.segments)) {
+    for (const segment of data.segments) raw.push(...(segment?.words ?? []));
+  } else if (data && Array.isArray(data.words)) raw = data.words;
+
   const words: Word[] = [];
   for (const w of raw) {
-    const t = wtxt(w);
-    if (!t || (t.startsWith('[') && t.endsWith(']')) || ['spacing', 'audio_event'].includes(w?.type)) continue;
-    words.push({ i: words.length, text: t, start: round3(wstart(w)), end: round3(wend(w)) });
+    const text = wordText(w);
+    // Skip empty entries, [sound tags] and non-speech event tokens.
+    if (!text || (text.startsWith('[') && text.endsWith(']'))) continue;
+    if (['spacing', 'audio_event'].includes(w?.type)) continue;
+    words.push({ i: words.length, text, start: round3(wordStart(w)), end: round3(wordEnd(w)) });
   }
-  if (!words.length) throw new Error('Transkrip tidak berisi kata dengan timing.');
+  if (!words.length) throw new Error('Transcript contains no words with timing.');
   return words;
 }
 
+/**
+ * Group words into caption chunks (1-2 words): split on max words, max
+ * characters, long pauses, punctuation or long words.
+ */
 export function makeCaptions(words: Word[], maxWords = 2, maxChars = 16, gapHold = 0.6): any[] {
   const chunks: any[] = [];
-  let cur: Word[] = [];
+  let current: Word[] = [];
+
   const flush = () => {
-    if (cur.length) {
-      chunks.push({
-        text: cur.map((w) => w.text).join(' '),
-        start: cur[0].start,
-        lastEnd: cur[cur.length - 1].end,
-        words: cur.map((w) => w.i),
-      });
-      cur = [];
-    }
+    if (!current.length) return;
+    chunks.push({
+      text: current.map((w) => w.text).join(' '),
+      start: current[0].start,
+      lastEnd: current[current.length - 1].end,
+      words: current.map((w) => w.i),
+    });
+    current = [];
   };
+
   for (const w of words) {
-    const clean = w.text;
-    if (cur.length) {
-      const joined = cur.map((x) => x.text).join(' ') + ' ' + clean;
-      if (cur.length >= maxWords || joined.length > maxChars || w.start - cur[cur.length - 1].end > 0.35) flush();
+    if (current.length) {
+      const joined = current.map((x) => x.text).join(' ') + ' ' + w.text;
+      const longPause = w.start - current[current.length - 1].end > 0.35;
+      if (current.length >= maxWords || joined.length > maxChars || longPause) flush();
     }
-    cur.push(w);
-    if (PUNCT_END.test(clean) || PUNCT_SOFT.test(clean) || clean.length >= 9) flush();
+    current.push(w);
+    if (SENTENCE_END.test(w.text) || SOFT_BREAK.test(w.text) || w.text.length >= 9) flush();
   }
   flush();
+
+  // End of a caption = start of the next one (when close) or a short tail.
   for (let i = 0; i < chunks.length; i++) {
     const c = chunks[i];
-    const nxt = i + 1 < chunks.length ? chunks[i + 1].start : c.lastEnd + 0.4;
-    c.end = round3(nxt - c.lastEnd <= gapHold ? nxt : c.lastEnd + 0.25);
+    const next = i + 1 < chunks.length ? chunks[i + 1].start : c.lastEnd + 0.4;
+    c.end = round3(next - c.lastEnd <= gapHold ? next : c.lastEnd + 0.25);
     c.start = round3(c.start);
     delete c.lastEnd;
   }
   return chunks;
 }
 
+/** Split words into sentences at terminal punctuation. */
 export function sentences(words: Word[]): Sentence[] {
   const out: Sentence[] = [];
-  let cur: Word[] = [];
+  let current: Word[] = [];
+
   const push = () => {
-    if (!cur.length) return;
+    if (!current.length) return;
     out.push({
-      text: cur.map((x) => x.text).join(' '),
-      start: cur[0].start,
-      end: cur[cur.length - 1].end,
-      w0: cur[0].i,
-      w1: cur[cur.length - 1].i,
+      text: current.map((x) => x.text).join(' '),
+      start: current[0].start,
+      end: current[current.length - 1].end,
+      w0: current[0].i,
+      w1: current[current.length - 1].i,
     });
-    cur = [];
+    current = [];
   };
+
   for (const w of words) {
-    cur.push(w);
-    if (PUNCT_END.test(w.text)) push();
+    current.push(w);
+    if (SENTENCE_END.test(w.text)) push();
   }
   push();
   return out;
 }
 
+/** Index of the first word of a phrase, optionally after a given time. */
 export function findPhrase(words: Word[], phrase: string, after = -1): number {
   const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}_']/gu, '');
-  const toks = phrase.split(/\s+/).map(norm).filter(Boolean);
-  for (let i = 0; i <= words.length - toks.length; i++) {
+  const tokens = phrase.split(/\s+/).map(norm).filter(Boolean);
+
+  for (let i = 0; i <= words.length - tokens.length; i++) {
     if (words[i].start < after) continue;
-    if (toks.every((tk, j) => norm(words[i + j].text) === tk)) return i;
+    if (tokens.every((tk, j) => norm(words[i + j].text) === tk)) return i;
   }
-  throw new Error(`Frasa tidak ditemukan di transkrip: '${phrase}'`);
+  throw new Error(`Phrase not found in transcript: '${phrase}'`);
 }
 
+/** storyboard.json + words.json + audio → timeline.json */
 export function buildTimeline(project: string): any {
   const sb = loadJson<any>(path.join(project, 'storyboard.json'));
-  if (!sb) throw new Error('storyboard.json tidak ditemukan.');
+  if (!sb) throw new Error('storyboard.json not found.');
+
   const words = loadJson<Word[]>(path.join(project, 'words.json'), []) ?? [];
   const fps = Number(sb.fps ?? 30);
   const aspect = sb.aspect ?? '9:16';
   const res = sb.resolution ?? '1080p';
-  const [w, h] = frameSize(aspect, res);
+  const [width, height] = frameSize(aspect, res);
+
+  // Duration: the real audio length when available, else the storyboard value.
   const audio = sb.audio;
   let duration: number;
   if (audio && fs.existsSync(path.join(project, audio))) {
@@ -150,45 +168,52 @@ export function buildTimeline(project: string): any {
   } else {
     duration = Number(sb.duration || (words.length ? words[words.length - 1].end + 0.6 : 10));
   }
+
   const totalFrames = pyRound(duration * fps);
-  const q = (t: number) => pyRound(t * fps) / fps;
+  const quantize = (t: number) => pyRound(t * fps) / fps;
+
   const scenes: any[] = [];
   let last = -1.0;
   const rawScenes: any[] = sb.scenes ?? [];
+
   for (let k = 0; k < rawScenes.length; k++) {
     const s = rawScenes[k];
-    let st: number;
-    if (k === 0) st = 0.0;
-    else if ('start' in s) st = Number(s.start);
-    else if ('startWord' in s) st = words[Number(s.startWord)].start - Number(s.lead ?? 0.12);
-    else if ('startAt' in s) st = words[findPhrase(words, s.startAt, last)].start - Number(s.lead ?? 0.12);
-    else throw new Error(`Adegan ${s.id} butuh start / startWord / startAt`);
-    st = k ? Math.max(q(st), last + 1 / fps) : Math.max(q(st), 0.0);
-    last = st;
+    let start: number;
+    if (k === 0) start = 0.0;
+    else if ('start' in s) start = Number(s.start);
+    else if ('startWord' in s) start = words[Number(s.startWord)].start - Number(s.lead ?? 0.12);
+    else if ('startAt' in s) start = words[findPhrase(words, s.startAt, last)].start - Number(s.lead ?? 0.12);
+    else throw new Error(`Scene ${s.id} needs start / startWord / startAt`);
+
+    start = k ? Math.max(quantize(start), last + 1 / fps) : Math.max(quantize(start), 0.0);
+    last = start;
+
     scenes.push({
       id: s.id,
       file: s.file ?? `scenes/${s.id}.ts`,
-      start: st,
+      start,
       mode: s.mode ?? sb.mode ?? '3d',
       transition: s.transition ?? (k === 0 ? { type: 'cut' } : sb.defaultTransition ?? { type: 'whip', dur: 0.35, dir: 'left' }),
       notes: s.notes ?? '',
       ...(s.backend !== undefined ? { backend: normBackend(s.backend) } : {}),
     });
   }
+
   for (let k = 0; k < scenes.length; k++) {
     const s = scenes[k];
     s.end = k + 1 < scenes.length ? scenes[k + 1].start : totalFrames / fps;
     s.startFrame = pyRound(s.start * fps);
     s.endFrame = pyRound(s.end * fps);
-    if (s.endFrame <= s.startFrame) throw new Error(`Adegan ${s.id} berdurasi nol — cek titik potong.`);
+    if (s.endFrame <= s.startFrame) throw new Error(`Scene ${s.id} has zero duration - check the cut points.`);
   }
-  const tl = {
+
+  const timeline = {
     title: sb.title ?? path.basename(project),
     fps,
     aspect,
     resolution: res,
-    width: w,
-    height: h,
+    width,
+    height,
     duration: totalFrames / fps,
     totalFrames,
     audio,
@@ -200,27 +225,34 @@ export function buildTimeline(project: string): any {
     timingSource: sb.timingSource ?? 'transcript',
     scenes,
   };
-  saveJson(path.join(project, 'timeline.json'), tl);
-  return tl;
+
+  saveJson(path.join(project, 'timeline.json'), timeline);
+  return timeline;
 }
 
-// ---------------------------------------------------------------- parser argumen kecil (argparse → manual)
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
 interface Opts { _: string[]; [k: string]: any }
 
+/** Minimal argparse replacement: long options only, typed values. */
 function parseOpts(argv: string[], specs: Record<string, 'string' | 'int' | 'float' | 'flag'>): Opts | null {
   const out: Opts = { _: [] };
-  for (const [k, t] of Object.entries(specs)) out[k] = t === 'flag' ? false : undefined;
+  for (const [name, type] of Object.entries(specs)) out[name] = type === 'flag' ? false : undefined;
+
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a.startsWith('--')) {
-      const name = a.slice(2);
-      const type = specs[name];
-      if (type === undefined) { eprint(`opsi tidak dikenal: ${a}`); return null; }
-      if (type === 'flag') { out[name] = true; continue; }
-      const v = argv[++i];
-      if (v === undefined) { eprint(`opsi butuh nilai: ${a}`); return null; }
-      out[name] = type === 'int' ? parseInt(v, 10) : type === 'float' ? parseFloat(v) : v;
-    } else out._.push(a);
+    const arg = argv[i];
+    if (!arg.startsWith('--')) { out._.push(arg); continue; }
+
+    const name = arg.slice(2);
+    const type = specs[name];
+    if (type === undefined) { eprint(`unknown option: ${arg}`); return null; }
+    if (type === 'flag') { out[name] = true; continue; }
+
+    const value = argv[++i];
+    if (value === undefined) { eprint(`option needs a value: ${arg}`); return null; }
+    out[name] = type === 'int' ? parseInt(value, 10) : type === 'float' ? parseFloat(value) : value;
   }
   return out;
 }
@@ -230,48 +262,53 @@ const pad6 = (s: string) => s.padStart(6, ' ');
 export async function main(argv: string[]): Promise<number> {
   const cmd = argv[0];
   const rest = argv.slice(1);
+
   if (!cmd || !['words', 'captions', 'show', 'build'].includes(cmd)) {
-    eprint('pakai: timeline.ts words|captions|show|build <project> … (lihat `node scripts/sa.ts --help`)');
+    eprint('usage: timeline.ts words|captions|show|build <project> … (see `node scripts/sa.ts --help`)');
     return 1;
   }
+
   const specs: Record<string, 'string' | 'int' | 'float' | 'flag'> =
-    cmd === 'words' ? { transcript: 'string' } :
-    cmd === 'captions' ? { 'max-words': 'int', 'max-chars': 'int' } :
-    cmd === 'show' ? { from: 'float', to: 'float' } : {};
-  const a = parseOpts(rest, specs);
-  if (!a) return 1;
-  const projectArg = a._[0];
-  if (!projectArg) { eprint(`pakai: timeline.ts ${cmd} <project>`); return 1; }
+    cmd === 'words' ? { transcript: 'string' }
+      : cmd === 'captions' ? { 'max-words': 'int', 'max-chars': 'int' }
+        : cmd === 'show' ? { from: 'float', to: 'float' }
+          : {};
+
+  const args = parseOpts(rest, specs);
+  if (!args) return 1;
+
+  const projectArg = args._[0];
+  if (!projectArg) { eprint(`usage: timeline.ts ${cmd} <project>`); return 1; }
   const project = path.resolve(projectArg);
 
   if (cmd === 'words') {
-    if (!a.transcript) { eprint('words: butuh --transcript <file.json>'); return 1; }
+    if (!args.transcript) { eprint('words: --transcript <file.json> required'); return 1; }
     let words: Word[];
-    try { words = parseTranscript(path.resolve(a.transcript)); }
+    try { words = parseTranscript(path.resolve(args.transcript)); }
     catch (e) { eprint(String((e as Error)?.message ?? e)); return 1; }
     saveJson(path.join(project, 'words.json'), words);
     saveJson(path.join(project, 'sentences.json'), sentences(words));
-    console.log(`OK ${words.length} kata, ${words[words.length - 1].end.toFixed(2)}s → words.json, sentences.json`);
+    console.log(`OK ${words.length} words, ${words[words.length - 1].end.toFixed(2)}s → words.json, sentences.json`);
     return 0;
   }
 
   if (cmd === 'captions') {
     const words = loadJson<Word[]>(path.join(project, 'words.json'));
-    if (!words) { eprint('words.json belum ada — jalankan `words`/`align` dulu.'); return 1; }
-    const caps = makeCaptions(words, a['max-words'] ?? 2, a['max-chars'] ?? 16);
+    if (!words) { eprint('words.json missing - run `words`/`align` first.'); return 1; }
+    const caps = makeCaptions(words, args['max-words'] ?? 2, args['max-chars'] ?? 16);
     saveJson(path.join(project, 'captions.json'), caps);
-    console.log(`OK ${caps.length} chunk caption → captions.json`);
+    console.log(`OK ${caps.length} caption chunks → captions.json`);
     return 0;
   }
 
   if (cmd === 'show') {
     const words = loadJson<Word[]>(path.join(project, 'words.json'));
-    if (!words) { eprint('words.json belum ada — jalankan `words`/`align` dulu.'); return 1; }
-    const f = a.from ?? 0;
-    const to = a.to ?? 1e9;
+    if (!words) { eprint('words.json missing - run `words`/`align` first.'); return 1; }
+    const from = args.from ?? 0;
+    const to = args.to ?? 1e9;
     const stored = loadJson<Sentence[]>(path.join(project, 'sentences.json'));
     for (const s of (stored && stored.length ? stored : sentences(words))) {
-      if (s.end < f || s.start > to) continue;
+      if (s.end < from || s.start > to) continue;
       console.log(`\n[${pad6(s.start.toFixed(2))}–${pad6(s.end.toFixed(2))}] ${s.text}`);
       console.log('   ' + words.slice(s.w0, s.w1 + 1).map((w) => `${w.i}:${w.text}@${w.start.toFixed(2)}`).join('  '));
     }
@@ -279,11 +316,12 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   // build
-  let tl: any;
-  try { tl = buildTimeline(project); }
+  let timeline: any;
+  try { timeline = buildTimeline(project); }
   catch (e) { eprint(String((e as Error)?.message ?? e)); return 1; }
-  console.log(`OK timeline: ${tl.scenes.length} adegan, ${tl.duration.toFixed(2)}s, ${tl.width}x${tl.height} @${tl.fps}fps`);
-  for (const s of tl.scenes) {
+
+  console.log(`OK timeline: ${timeline.scenes.length} scenes, ${timeline.duration.toFixed(2)}s, ${timeline.width}x${timeline.height} @${timeline.fps}fps`);
+  for (const s of timeline.scenes) {
     console.log(`  ${pad6(String(s.id))}  ${pad6(s.start.toFixed(2))} → ${pad6(s.end.toFixed(2))}  (${(s.end - s.start).toFixed(2)}s)  ${s.transition?.type}`);
   }
   return 0;

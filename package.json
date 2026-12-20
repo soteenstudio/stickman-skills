@@ -14,5 +14,8 @@
     "check": "node skills/stickman-skill/scripts/sa.ts check --test",
     "selftest": "node skills/stickman-skill/scripts/sa.ts selftest",
     "typecheck": "pnpm --filter stickman-skill typecheck"
+  },
+  "dependencies": {
+    "@types/node": "^22.20.8"
   }
 }

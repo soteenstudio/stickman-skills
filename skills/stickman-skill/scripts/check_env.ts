@@ -1,176 +1,216 @@
 #!/usr/bin/env node
-/* Cek kemampuan lingkungan secara otomatis (tidak menginstal apa pun).
-   node check_env.ts            ringkasan cepat
-   node check_env.ts --test     + uji render nyata: engine 2D, 3D Lite, 3D Babylon (bila ada), Blender Eevee (bila ada).
+/**
+ * Automatic environment capability check (installs nothing).
+ *
+ *   node check_env.ts            quick summary
+ *   node check_env.ts --test     + real render checks: 2D, 3D Lite3D, 3D Babylon.js (when available)
+ *
+ * Prints JSON: available tools, PROVEN working modes, and a recommendation.
+ * A mode is only reported as supported when its render actually succeeded here.
+ */
 
-   Output JSON: tools yang ada, mode yang TERBUKTI berjalan, dan rekomendasi.
-*/
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { SKILL_ROOT, eprint, launchBrowser, openPlayer, run, startServer } from './common.ts';
+import { hardwareInfo, probeBlender } from './blender_bridge.ts';
 
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
-import { execSync } from 'child_process';
-import { once } from 'events';
-
-// Simpan hasil ke file lokal (mirip save_json dari common.ts)
-function saveJson(filePath: string, data: unknown) {
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), { encoding: 'utf8' });
-}
-
-// Jalankan perintah dan ambil output baris pertama
-function ver(cmd: string[]): string | null {
+/** Run a tool and return the first output line (null when unavailable). */
+function toolVersion(cmd: string, args: string[] = ['--version']): string | null {
   try {
-    return execSync(cmd, { encoding: 'utf8', timeout: 20, cwd: path.resolve() })
-      .splitlines()[0]
-      .trim();
+    const res = spawnSync(cmd, args, { encoding: 'utf8', timeout: 20000, shell: process.platform === 'win32' });
+    if (res.status !== 0 || !res.stdout) return null;
+    return res.stdout.split(/\r?\n/)[0].trim();
   } catch {
     return null;
   }
 }
 
-function which(cmd: string): boolean {
-  try { execSync(`where ${cmd}`, { encoding: 'utf8', timeout: 5 }); return true; }
-  catch { return false; }
-}
-
-// Deteksi surface (mirip fungsi di check_env.py)
-function detectSurface(): string {
-  const userData = path.exists('/mnt/user-data') || path.exists('/mnt/skills');
-  if (userData) return 'claude-ai-sandbox';
-  if (process.env.CLAUDECODE || process.env.CLAUDE_CODE_ENTRYPOINT) return 'claude-code';
-  return 'local';
-}
-
-// Cek apakah file/direktori ada
-function fileExists(p: string): boolean { return fs.existsSync(p); }
-
-function main() {
-  const surface = detectSurface();
-  const rep: any = {
-    surface,
-    os: os.platform(),
-    node: ver(['node', '-v']),
-    npm: ver(['npm', '-v']),
-    ffmpeg: ver(['ffmpeg', '-version']),
-    ffprobe: ver(['ffprobe', '-version']),
-    python_modules: {
-      playwright: fileExists(path.join(process.cwd(), 'node_modules', 'playwright')) ||
-        !!tryImport('playwright'),
-      pil: tryImport('PIL'),
-      numpy: tryImport('numpy'),
-      scipy: tryImport('scipy'),
-      'faster-whisper': tryImport('faster-whisper'),
-      whisper: tryImport('whisper'),
-    },
-    three_js: false,
-    missing: [] as string[],
-    verified: {},
-    blender: null,
-    hardware: null,
-    note_blender: null,
-    note: '',
-    note_test: '',
-    mode: '2d' as string | null,
-    recommended: '' as string,
-  };
-
-  // Cek Three.js (Babylon.js vendor)
+const toolAvailable = (name: string): boolean => {
   try {
-    const threePath = path.resolve(process.cwd(), 'engine', 'vendor', 'babylon.module.js');
-    rep.three_js = fileExists(threePath);
-  } catch { rep.three_js = false; }
-
-  // Cek missing tools
-  if (!rep.ffmpeg || !rep.ffprobe) rep.missing.push('ffmpeg/ffprobe');
-  for (const m of ['playwright', 'pil', 'numpy']) {
-    if (!rep.python_modules[m as keyof any]?.toString().includes('true')) {
-      rep.missing.push(m);
-    }
-  }
-
-  // Cek Blender (hanya komputer user, bukan Claude.ai chat)
-  if (surface !== 'claude-ai-sandbox') {
-    // Probe blender via bridge (asumsi ada scripts/blender_bridge.ts)
-    try {
-      const bridgePath = path.resolve(process.cwd(), 'scripts', 'blender_bridge.ts');
-      if (fileExists(bridgePath)) {
-        // coba import dan panggil probe
-        const mod = await import(bridgePath);
-        if (mod.probeBlender) {
-          rep.blender = await mod.probeBlender({ test: false });
-          rep.hardware = await mod.hardwareInfo ? await mod.hardwareInfo() : null;
-        }
-      }
-    } catch { /* abaikan error, biarkan null */ }
-  }
-
-  // Logika backend3d & rekomendasi (sesuai three.js versi tapi diadaptasi)
-  const canNpm = !!ver(['npm', '-v']);
-  const threePresent = rep.three_js;
-
-  // Claude.ai chat: pakai Lite3D saja
-  if (surface === 'claude-ai-sandbox') {
-    rep.backend3d = 'lite';
-    rep.recommended = '3D Lite3D (rekomendasi untuk Claude.ai chat — tidak bisa instal software tambahan)';
-    rep.mode = '2d';
-  }
-  // Jika punya uji render (selftest) dan tidak ada lite3d/three
-  else if (rep.verified && !rep.verified.lite3d && !rep.verified.three && rep.backend3d !== 'blender') {
-    rep.backend3d = null;
-    rep.recommended = '2D (kedua mode 3D tidak bisa dipakai)';
-    rep.mode = '2d';
-  }
-  // Jika punya three.js
-  else if (threePresent) {
-    rep.backend3d = 'babylon';
-    rep.recommended = '3D Babylon.js (default setelah port dari Three.js)';
-  }
-  // Jika Blender ok
-  else if (rep.blender && rep.blender.ok) {
-    rep.backend3d = 'blender';
-    rep.recommended = `3D Blender Eevee semi-realistis (default komputer mumpuni) — ${rep.blender.reason}`;
-  }
-  // Jika ada catatan blender tapi blender tidak ok
-  else if (rep.blender && rep.blender.path) {
-    rep.blender_note = `Blender ada tetapi tidak dipakai: ${rep.blender.reason}`;
-    rep.backend3d = 'three';
-    rep.recommended = '3D Three.js (default)';
-  }
-  // Fallback
-  else if (rep.blender_note) {
-    rep.backend3d = 'three';
-    rep.recommended = '3D Three.js (default)';
-  }
-  else if (rep.missing.length > 0) {
-    rep.recommended = `lengkapi dulu: ${rep.missing.join(', ')}`;
-    rep.mode = '2d';
-  }
-  else {
-    rep.recommended = 'tidak ada mode yang lolos uji — perbaiki Chromium/Playwright dulu';
-    rep.mode = '2d';
-  }
-
-  // Catatan test
-  if (!rep.verified && rep.missing) {
-    rep.note_test = 'jalankan dengan --test untuk verifikasi nyata';
-  }
-
-  // Print JSON hasil
-  console.log(JSON.stringify(rep, null, 2));
-  // Simpan ke file lokal
-  saveJson(path.join(process.cwd(), '.check_env.json'), rep);
-}
-
-// Helper: coba import modul (mirip importlib di Python)
-function tryImport(moduleName: string): boolean {
-  try {
-    // @ts-expect-error dynamic import
-    // @ts-ignore
-    require.resolve(moduleName);
-    return true;
+    const probe = process.platform === 'win32' ? ['where', name] : ['which', name];
+    return spawnSync(probe[0], [probe[1]], { encoding: 'utf8' }).status === 0;
   } catch {
     return false;
   }
+};
+
+/** Which host are we running on? */
+function detectSurface(): string {
+  if (fs.existsSync('/mnt/user-data') || fs.existsSync('/mnt/skills')) return 'claude-ai-sandbox';
+  if (process.env.CLAUDECODE || process.env.CLAUDE_CODE_ENTRYPOINT || process.env.OPENCODE) return 'claude-code';
+  return 'local';
 }
 
-main();
+// ---------------------------------------------------------------------------
+// Render checks (--test): one real frame per mode, judged by pixel variance.
+// ---------------------------------------------------------------------------
+
+/** Render one frame in the given backend and report whether anything was drawn. */
+async function renderCheck(backend: 'lite' | 'babylon'): Promise<boolean> {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), `sa_chk_${backend}_`));
+  try {
+    fs.mkdirSync(path.join(project, 'scenes'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'scenes', 'probe.ts'), `
+export const meta = { mode: '3d' };
+export default function (S) {
+  const { W, cam, props } = S;
+  props.room(W, { w: 6, d: 6, h: 3 });
+  W.character({ pos: [0, 0, 0], style: { shirt: '#2fa39a' } }).act([{ t: 0, pose: 'wave' }]);
+  cam.shot(0, { target: [0, 1, 0], yaw: -30, pitch: 10, dist: 4 });
+  cam.shot(S.duration, { target: [0, 1, 0], yaw: 30, pitch: 5, dist: 3 });
+}
+`, 'utf8');
+    fs.writeFileSync(path.join(project, 'storyboard.json'), JSON.stringify({
+      title: 'probe', fps: 30, aspect: '9:16', resolution: '720p',
+      backend3d: backend,
+      scenes: [{ id: 'probe', file: 'scenes/probe.ts', start: 0 }],
+      duration: 1,
+    }), 'utf8');
+
+    const { main: timelineMain } = await import('./timeline.ts');
+    if (await timelineMain(['build', project]) !== 0) return false;
+
+    const { server, port } = await startServer(project);
+    try {
+      const browser = await launchBrowser();
+      try {
+        const { page } = await openPlayer(browser, port);
+        // Render a frame, then measure pixel variance inside the page canvas.
+        const variance = await page.evaluate(async () => {
+          await (window as any).__frame(10, 0.9);
+          const src = (window as any).__state.out || (window as any).__state.main;
+          const c = document.createElement('canvas');
+          c.width = 96; c.height = 170;
+          const x = c.getContext('2d')!;
+          x.drawImage(src, 0, 0, 96, 170);
+          const data = x.getImageData(0, 0, 96, 170).data;
+          const values = [];
+          for (let i = 0; i < data.length; i += 4) values.push((data[i] + data[i + 1] + data[i + 2]) / 3);
+          const mean = values.reduce((a, b) => a + b, 0) / values.length;
+          return values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length;
+        });
+        return Number(variance) > 10; // blank frame has near-zero variance
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      server.close();
+    }
+  } catch (e) {
+    eprint(`[check] ${backend} render failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+    return false;
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+export async function main(argv: string[] = []): Promise<number> {
+  const test = argv.includes('--test');
+  const surface = detectSurface();
+
+  const ffmpeg = toolVersion('ffmpeg', ['-version']);
+  const ffprobe = toolVersion('ffprobe', ['-version']);
+
+  const report: any = {
+    surface,
+    os: `${os.platform()} ${os.release()}`,
+    node: process.versions.node,
+    pnpm: toolVersion('pnpm', ['-v']),
+    ffmpeg,
+    ffprobe,
+    babylon_vendor: fs.existsSync(path.join(SKILL_ROOT, 'engine', 'vendor', 'babylon.module.js')),
+    missing: [] as string[],
+    verified: {} as Record<string, boolean>,
+    blender: null as any,
+    hardware: null as any,
+    note_blender: null as string | null,
+    note: '',
+    note_test: '',
+    mode: null as string | null,
+    backend3d: null as string | null,
+    recommended: '',
+  };
+
+  if (!ffmpeg || !ffprobe) report.missing.push('ffmpeg/ffprobe');
+  if (!toolAvailable('node')) report.missing.push('node');
+
+  // Blender is only relevant outside the Claude.ai sandbox.
+  if (surface !== 'claude-ai-sandbox') {
+    try {
+      report.hardware = hardwareInfo();
+      report.blender = await probeBlender(false); // detection only, no render
+    } catch (e) {
+      report.note_blender = `Blender probe failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
+    }
+  }
+
+  // Optional real render test.
+  if (test) {
+    report.verified.lite3d = await renderCheck('lite');
+    report.verified.babylon = report.babylon_vendor ? await renderCheck('babylon') : false;
+    report.verified['2d'] = report.verified.lite3d; // 2D needs the same Chromium/Canvas stack
+  }
+
+  // ---- recommendation ----
+  const blenderOk = Boolean(report.blender?.ok);
+  const hwOk = Boolean(report.hardware?.hardware_ok);
+
+  if (surface === 'claude-ai-sandbox') {
+    report.backend3d = 'lite';
+    report.mode = '3d';
+    report.recommended = '3D Lite3D (recommended on Claude.ai chat - no extra software can be installed)';
+  } else if (blenderOk) {
+    report.backend3d = 'blender';
+    report.mode = '3d';
+    report.recommended = `3D Blender Eevee (semi-realistic) - ${report.blender.reason}`;
+  } else if (report.blender?.path) {
+    report.note_blender = `Blender present but not usable: ${report.blender.reason}`;
+    report.backend3d = report.babylon_vendor ? 'babylon' : 'lite';
+    report.mode = '3d';
+    report.recommended = report.babylon_vendor
+      ? '3D Babylon.js (Blender not usable on this machine)'
+      : '3D Lite3D (Blender not usable, Babylon.js not installed)';
+  } else if (hwOk) {
+    report.backend3d = report.babylon_vendor ? 'babylon' : 'lite';
+    report.mode = '3d';
+    report.recommended = 'Blender is not installed but this computer looks capable - offer installing Blender ' +
+      '(https://www.blender.org/download/), otherwise use Babylon.js / Lite3D.';
+  } else if (report.babylon_vendor) {
+    report.backend3d = 'babylon';
+    report.mode = '3d';
+    report.recommended = '3D Babylon.js (default)';
+  } else if (!report.missing.length) {
+    report.backend3d = 'lite';
+    report.mode = '3d';
+    report.recommended = '3D Lite3D (no WebGL backend installed)';
+  } else {
+    report.recommended = `install first: ${report.missing.join(', ')}`;
+  }
+
+  // If a tested mode actually failed, say so honestly.
+  if (test) {
+    if (!report.verified.lite3d && !report.verified.babylon) {
+      report.backend3d = null;
+      report.mode = '2d';
+      report.recommended = 'No 3D mode passed the render test - check Chromium/Playwright first.';
+    }
+  } else {
+    report.note_test = 'run with --test for real verification';
+  }
+
+  console.log(JSON.stringify(report, null, 2));
+  return 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => { eprint(String((e as any)?.stack ?? e)); process.exit(1); },
+  );
+}

@@ -1,4 +1,4 @@
-// Pagi: tak ada yang sadar — "who measures their couch?"
+// Morning: nobody notices - "who measures their couch?"
 import { livingRoom } from './lib/livingroom.ts';
 export const meta = { mode: '3d', world: { sky: { top: '#f7e7c6', bottom: '#fff7e8' }, ambient: 0.62, shadow: 0.2 }, grade: { vignette: 0.2, light: { at: [0.95, 0.05] } } };
 export default function (S) {

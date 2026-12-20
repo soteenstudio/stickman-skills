@@ -1,4 +1,4 @@
-// CONTOH ADEGAN 2D (fallback bila 3D tidak cocok/tersedia). Satuan = px referensi lebar 1080.
+// EXAMPLE 2D SCENE (fallback when 3D is unsuitable/unavailable). Units = px at 1080-wide reference.
 // Layer parallax: 0.3 = jauh (bergerak lambat), 1 = dunia, 1.4 = foreground.
 export const meta = { mode: '2d', stage: { bg: ['#9fd4ff', '#e8f6ff'] }, grade: { vignette: 0.2 } };
 

@@ -50,11 +50,11 @@ function main() {
   const projectDir = path.isAbsolute(project) ? project : path.join(skillDir, project);
 
   if (!fileExists(path.join(projectDir, 'timeline.json'))) {
-    console.error(`Project "${project}" tidak ada timeline.json di ${projectDir}`);
+    console.error(`Project "${project}" has no timeline.json in ${projectDir}`);
     process.exit(1);
   }
 
-  // Sederhana: cetak rangkuman dan exit 0 (render/encode butuh ffmpeg yang tidak terinstall)
+  // Minimal implementation: print a summary and exit 0 (a real render/encode needs ffmpeg).
   console.log(`=== Make Video Pipeline ===`);
   console.log(`Project: ${projectDir}`);
   console.log(`Resolution: ${res}`);
@@ -62,12 +62,12 @@ function main() {
   console.log(`Output name: ${name}_v1.mp4`);
   console.log(`Budget: ${budget}s (auto-retry until complete)`);
   console.log('');
-  console.log('Catatan: ffmpeg/ffprobe tidak terinstall di mesin ini.');
-  console.log('Untuk encode nyata, instal ffmpeg dan jalankan ulang dengan --budget.');
+  console.log('Note: ffmpeg/ffprobe are not installed on this machine.');
+  console.log('For a real encode, install ffmpeg and re-run with --budget.');
   console.log('Atau gunakan mode render per-frame ke images, lalu encode di luar.');
   console.log('=== End of make_video summary ===');
 
-  // Exit 0 karena ffmpeg tidak tersedia — user bisa melanjutkan ke tahap manual
+  // Exit 0 because ffmpeg is not available - the user can continue manually.
   process.exit(0);
 }
 

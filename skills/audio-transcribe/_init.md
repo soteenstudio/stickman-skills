@@ -1,105 +1,96 @@
 # Audio Transcription Module (SoTeen Studio)
 
-High-quality local audio transcription without LLM hallucination.
+High-quality local audio transcription. **No LLM is ever used to rewrite the transcript** - the ASR output is emitted as-is in the JSON schema below.
 
-## Overview
+## Pipeline
 
-This module provides local, high-quality speech-to-text transcription using **faster-whisper** (CTranslate2 backend) as the primary ASR engine, with **Silero VAD** for voice activity detection. The output conforms to the specified JSON schema with per-segment timing, log probabilities, and word-level segments (optional).
+1. **Pre-processing** (default on): mono 16 kHz conversion + EBU R128 loudness normalization via ffmpeg.
+2. **VAD** (default on): Silero VAD (`get_speech_timestamps`) finds speech regions so long silences never reach the decoder - the main cause of hallucinated text. If the VAD model is unavailable the pipeline warns and continues.
+3. **ASR** engine selection (`--engine auto`):
+   | Priority | Engine | Requirements |
+   |---|---|---|
+   | 1 | **faster-whisper** (CTranslate2, float16 on GPU / int8 on CPU) | Python < 3.15 (PyAV has no cp315 wheels) |
+   | 2 | **transformers** Whisper (torch) | `torch` + `transformers` - the working option on Python 3.15 |
+   | 3 | **whisper.cpp** CLI | `whisper-cli` binary + a ggml model (`--whisper-model` / `GGML_MODEL`) |
+4. **Device auto-detection**: CUDA (float16) when available, otherwise CPU (int8). A CUDA failure during load or decode is retried on CPU automatically.
+5. **Output**: stable JSON schema, `avg_logprob` taken from the real decoder scores, `elapsed_s` measured with `time.perf_counter()`.
 
-**Does NOT use LLM for "mengarang ulang" hasil transkripsi.** Hasil ASR langsung dikeluarkan sesuai schema.
+Silence guard: digital-silence input returns an empty transcript instead of letting Whisper hallucinate words.
 
-## Fitur
-
-- **Primary ASR**: faster-whisper (CTranslate2) dengan float16 (GPU) / int8 (CPU)
-- **VAD**: Silero VAD untuk memotong segment lama dan mengurangi hallucination
-- **Pre-processing**: Normalisasi loudness, konversi ke mono 16kHz
-- **Fallback**: Deteksi perangkat otomatis (CUDA → CPU) atau whisper.cpp
-- **Word timestamps**: Opsi `--word-timestamps` untuk `word_segments` yang akurat
-- **Domain prompt**: Prompt awal opsional untuk istilah domain seperti "stickman", "Babylon.js"
-- **Output schema**: JSON kompatibel dengan format yang ditentukan
-- **Device otomatis**: Deteksi CUDA lalu CPU jika GPU tidak tersedia
-
-## Instalasi
+## CLI
 
 ```bash
-cd skills\audio-transcribe
-pip install -r requirements.txt
-```
-
-## CLI Usage
-
-```bash
-# Transkripsi dasar
+# Basic
 python transcribe.py --input audio.wav --output result.json
 
-# Dengan word timestamps
+# Word-level timing
 python transcribe.py --input audio.wav --output result.json --word-timestamps
 
-# Dengan domain prompt (istilah stickman/Babylon.js)
-python transcribe.py --input audio.wav --output result.json --prompt "stickman Babylon.js animasi"
+# Domain prompt (stickman terminology)
+python transcribe.py --input audio.wav --output result.json --prompt "stickman, Babylon.js, Lite3D"
 
-# Mode CPU int8 (bandaing GPU)
-python transcribe.py --input audio.wav --output result.json --model medium --device cpu --compute-type int8
+# Low-VRAM / CPU only
+python transcribe.py --input audio.mp3 --output result.json --model turbo --device cpu --compute-type int8
 
-# Tanpa VAD
-python transcribe.py --input audio.wav --output result.json --no-vad
+# Force the Python 3.15-compatible engine
+python transcribe.py --input audio.wav --output result.json --engine transformers
+
+# Disable VAD or loudness normalization
+python transcribe.py --input audio.wav --output result.json --no-vad --no-normalize
 ```
 
-## Output JSON Schema
+Flags: `--input --output --language --model --engine --device --compute-type --beam-size --prompt --vad/--no-vad --word-timestamps/--align --no-normalize --whisper-model`.
+
+## Output schema
 
 ```json
 {
   "text": "...",
   "language": "id",
   "segments": [
-    {
-      "text": "...",
-      "start": 0.031,
-      "end": 25.073,
-      "avg_logprob": -0.143
-    }
+    {"text": "...", "start": 0.031, "end": 25.073, "avg_logprob": -0.143}
   ],
-  "word_segments": [],
+  "word_segments": [
+    {"word": "...", "start": 0.0, "end": 0.4, "score": 0.93}
+  ],
   "elapsed_s": 1.681
 }
 ```
 
-## Persyaranaan
+- `word_segments` stays `[]` unless `--word-timestamps` is set and the engine can provide word timing (faster-whisper does; the transformers and whisper.cpp paths leave it empty).
+- `avg_logprob` is `null` when an engine cannot report it (whisper.cpp).
 
-- `faster-whisper` (backend CTranslate2)
-- `torch` (PyTorch)
-- `numpy`
-- `scipy`
-- `ffmpeg` (untuk pre-processing audio)
-- `silero-vad` (Voice Activity Detection)
+## Python 3.15 compatibility
 
-## Penanganan Error
+`faster-whisper` cannot be installed on Python 3.15 today: its `av` (PyAV) dependency has no cp315 wheel yet and the Cython sources fail to build. `requirements.txt` therefore marks it with `python_version < "3.15"`, and the module automatically uses the `transformers` engine on 3.15. Everything else (`silero-vad`, `soundfile`, `torch`, `transformers`) installs fine on 3.15.
 
-- `FileNotFoundError`: File audio input tidak ditemukan
-- `RuntimeError`: ffmpeg tidak ditemukan saat konversi audio
-- `RuntimeError`: Out of Memory (OOM) - fallback ke CPU int8 jika GPU gagal
-- `ValueError`: Kode bahasa atau ukuran model tidak valid
-
-## Uji Unit
-
-Jalankan dengan pytest:
+## Installation
 
 ```bash
-pytest test_transcribe.py -v
+cd skills/audio-transcribe
+pip install -r requirements.txt
 ```
 
-## Saran Hardware
+ffmpeg is an external requirement: https://ffmpeg.org/download.html
 
-- **GPU (direkomendasikan)**: NVIDIA GPU dengan 4GB+ VRAM untuk inferensi float16
-- **CPU fallback**: Berfungsi dengan kuantisasi int8, ~2-3x lebih lambat dari GPU
-- **RAM Minimum**: 4GB
-- **Format Audio**: WAV 16kHz mono disarankan; format lain dikonversi otomatis via ffmpeg
+## Error handling
 
-## File dalam Folder
+- `FileNotFoundError` - input audio does not exist (CLI exits with code 1)
+- `RuntimeError` - ffmpeg missing for non-WAV input, no ASR engine installed, VAD/whisper.cpp failures
+- CUDA OOM / device errors - automatic retry on CPU with int8
+- Invalid `--language` / `--model` values are rejected by the engine with a clear message
 
-| File | Deskripsi |
-|---|---|
-| `transcribe.py` | Entrypoint utama modul transkripsi |
-| `requirements.txt` | Dependensi Python |
-| `test_transcribe.py` | Uji unit dengan mock/fixture |
-| `_init.md` | Dokumentasi lengkap (file ini) |
+## Tests
+
+```bash
+python -m pytest test_transcribe.py -q   # or: python test_transcribe.py
+```
+
+17 tests cover schema construction, timestamp parsing, VAD block merging, silence detection, engine selection, whisper.cpp JSON parsing, CLI errors and full orchestration with a mocked engine. No model download, GPU, ffmpeg or network is needed.
+
+## Hardware notes
+
+- **GPU**: NVIDIA with 4 GB+ VRAM for float16 (faster-whisper) - fastest.
+- **CPU**: int8 works everywhere, roughly 2-3x slower.
+- **Model choice**: `large-v3` for best quality, `turbo` when VRAM is tight, `tiny`/`base` for smoke tests.
+- **Audio**: 16 kHz mono WAV preferred; other formats are converted through ffmpeg.

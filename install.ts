@@ -1,36 +1,33 @@
 #!/usr/bin/env node
 /**
- * Installer skill "Stickman Skill" (SoTeen Studio).
+ * Installer for the "Stickman Skill" (SoTeen Studio).
  *
- * Dijalankan dari root repo hasil `git clone`:
+ * Run from the root of a freshly cloned repo:
  *
- *     node install.ts            # tampilkan rencana lalu minta konfirmasi
- *     node install.ts --yes      # langsung jalan (pakai SETELAH user menyetujui di chat)
+ *     node install.ts            # show the plan, then ask for confirmation
+ *     node install.ts --yes      # run immediately (use AFTER the user agreed in chat)
  *
- * Opsi:
- *     --scope user|project   user  → ~/.claude/skills/ (default, aktif di semua project Claude Code)
+ * Options:
+ *     --scope user|project   user    → ~/.claude/skills/ (default; active in every Claude Code project)
  *                            project → <project-dir>/.claude/skills/
- *     --project-dir PATH     folder project untuk --scope project (default: folder kerja saat ini)
- *     --system-deps          izinkan instal FFmpeg/Node.js/pnpm lewat package manager resmi OS (winget / Homebrew / apt)
- *     --no-babylon           lewati Babylon.js (engine 3D memakai Lite3D bawaan); --no-three = alias lama
- *     --blender              izinkan instal/perbarui Blender (Eevee, mode semi-realistis) dari sumber resmi bila komputer
- *                            mumpuni: winget BlenderFoundation.Blender / brew --cask blender / snap blender
- *     --plan                 hanya tampilkan rencana + status (termasuk kelayakan Blender & alasannya), lalu keluar
- *     --skip-test            lewati self-test (termasuk uji render Blender)
+ *     --project-dir PATH     project folder for --scope project (default: current directory)
+ *     --system-deps          allow FFmpeg/Node.js/pnpm installation via the official OS package manager
+ *     --no-babylon           skip Babylon.js (3D falls back to the built-in Lite3D); --no-three = legacy alias
+ *     --blender              allow Blender install/update (Eevee, semi-realistic) from official sources when capable
+ *     --plan                 print the plan + status (including Blender feasibility and why), then exit
+ *     --skip-test            skip the self-test (including the Blender render test)
  *
- * Engine 3D di Claude Code: Blender Eevee (bila terpasang & lolos uji render) → Babylon.js → Lite3D.
+ * 3D engine on Claude Code: Blender Eevee (installed & render-tested) → Babylon.js → Lite3D.
+ * Main prerequisites: Node.js ≥ 22.18 (native TypeScript) + pnpm.
  *
- * Prasyarat utama: Node.js ≥ 22.18 (menjalankan skrip TypeScript secara native) + pnpm.
- *
- * Semua unduhan HANYA dari sumber resmi:
- *     Dependensi Node   → registry npm resmi (registry.npmjs.org) lewat pnpm, di node_modules milik skill
- *     Chromium          → installer resmi Playwright (`pnpm exec playwright install chromium`)
- *     Babylon.js        → bundel dari paket resmi `@babylonjs/core` (registry npm) oleh `scripts/vendor.ts`
- *     FFmpeg / Node.js  → hanya dengan --system-deps, via winget (Gyan.FFmpeg yang ditautkan ffmpeg.org, OpenJS.NodeJS.LTS),
- *                        Homebrew, atau apt; atau unduh manual dari ffmpeg.org / nodejs.org
- *     Blender           → hanya dengan --blender, via winget (BlenderFoundation.Blender), Homebrew cask, atau snap;
- *                        atau unduh manual dari https://www.blender.org/download/
+ * Every download comes from official sources only:
+ *     Node deps   → official npm registry via pnpm, into the skill's own node_modules
+ *     Chromium    → official Playwright installer (`pnpm exec playwright install chromium`)
+ *     Babylon.js  → bundled from the official `@babylonjs/core` package by `scripts/vendor.ts`
+ *     FFmpeg/Node → only with --system-deps: winget (Gyan.FFmpeg, OpenJS.NodeJS.LTS), Homebrew or apt
+ *     Blender     → only with --blender: winget (BlenderFoundation.Blender), Homebrew cask or snap
  */
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,13 +41,18 @@ export const REPO = path.dirname(fileURLToPath(import.meta.url));
 export const SRC = path.join(REPO, 'skills', NAME);
 export const EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'stickman_projects', 'dist']);
 
-const MIN_VERSION = [4, 2]; // Eevee Next
-const MAX_SEC_PER_FRAME = 6.0; // uji 720p kualitas normal; lebih lambat = komputer kurang mumpuni → Babylon.js
+const MIN_BLENDER_VERSION = [4, 2]; // Eevee Next
+const MAX_SEC_PER_FRAME = 6.0; // 720p normal-quality test; slower = machine underpowered for Blender
 
-export function say(msg = ''): void {
-  console.log(msg);
+export function say(message = ''): void {
+  console.log(message);
 }
 
+// ---------------------------------------------------------------------------
+// Process helpers
+// ---------------------------------------------------------------------------
+
+/** Quote an argument for cmd.exe when running through the shell on Windows. */
 function shellQuote(arg: string): string {
   const s = String(arg);
   if (process.platform !== 'win32') return s;
@@ -58,28 +60,31 @@ function shellQuote(arg: string): string {
   return '"' + s.replace(/"/g, '\\"') + '"';
 }
 
-/** Jalankan perintah; `stdio` diwarisi (progres terlihat). Mengembalikan kode keluar. */
+/** Run a command with inherited stdio (progress visible). Returns the exit code. */
 function runCmd(cmd: string[], opts: { cwd?: string } = {}): number {
   say('  $ ' + cmd.join(' '));
   const useShell = process.platform === 'win32';
-  const file = useShell ? cmd[0] : cmd[0];
   const args = useShell ? cmd.slice(1).map(shellQuote) : cmd.slice(1);
-  const r = spawnSync(file, args, { cwd: opts.cwd, stdio: 'inherit', shell: useShell });
-  if (r.error) {
-    say(`  ! gagal: ${r.error.message}`);
+  const res = spawnSync(cmd[0], args, { cwd: opts.cwd, stdio: 'inherit', shell: useShell });
+  if (res.error) {
+    say(`  ! failed: ${res.error.message}`);
     return 1;
   }
-  return r.status ?? 1;
+  return res.status ?? 1;
 }
 
+/** Locate an executable on PATH (first hit). */
 function whichSync(name: string): string | null {
-  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [name], { encoding: 'utf8' });
-  if (r.status !== 0) return null;
-  const line = (r.stdout || '').split(/\r?\n/).find((l) => l.trim().length > 0);
+  const res = spawnSync(process.platform === 'win32' ? 'where' : 'which', [name], { encoding: 'utf8' });
+  if (res.status !== 0) return null;
+  const line = (res.stdout || '').split(/\r?\n/).find((l) => l.trim().length > 0);
   return line ? line.trim() : null;
 }
 
-// ------------------------------------------------------------------ zip (tanpa dependensi)
+// ---------------------------------------------------------------------------
+// Minimal ZIP writer (no dependencies)
+// ---------------------------------------------------------------------------
+
 interface ZipEntry {
   name: string;
   crc: number;
@@ -90,13 +95,13 @@ interface ZipEntry {
 }
 
 const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
+  const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c >>> 0;
+    table[n] = c >>> 0;
   }
-  return t;
+  return table;
 })();
 
 function crc32(buf: Buffer): number {
@@ -105,68 +110,80 @@ function crc32(buf: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+/** DOS timestamp fields used by the ZIP header. */
 function dosDateTime(d: Date): { time: number; date: number } {
   const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (Math.floor(d.getSeconds() / 2) & 0x1f);
   const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
   return { time, date };
 }
 
-/** Tulis arsip ZIP (deflate mentah) — format sama dengan `zipfile.ZIP_DEFLATED`. */
+/** Write a ZIP archive (raw deflate) - same format as Python's zipfile.ZIP_DEFLATED. */
 function writeZip(entries: ZipEntry[], out: string): void {
-  const chunks: Buffer[] = [];
-  const central: Buffer[] = [];
-  for (const e of entries) {
-    const nameBuf = Buffer.from(e.name, 'utf8');
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
     const { time, date } = dosDateTime(new Date());
+
+    // Local file header.
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4); // version needed
     local.writeUInt16LE(0x0800, 6); // flags: UTF-8 names
-    local.writeUInt16LE(e.method, 8);
+    local.writeUInt16LE(entry.method, 8);
     local.writeUInt16LE(time, 10);
     local.writeUInt16LE(date, 12);
-    local.writeUInt32LE(e.crc, 14);
-    local.writeUInt32LE(e.comp.length, 18);
-    local.writeUInt32LE(e.usize, 22);
+    local.writeUInt32LE(entry.crc, 14);
+    local.writeUInt32LE(entry.comp.length, 18);
+    local.writeUInt32LE(entry.usize, 22);
     local.writeUInt16LE(nameBuf.length, 26);
     local.writeUInt16LE(0, 28);
-    chunks.push(local, nameBuf, e.comp);
+    localParts.push(local, nameBuf, entry.comp);
 
+    // Central directory record.
     const cd = Buffer.alloc(46);
     cd.writeUInt32LE(0x02014b50, 0);
     cd.writeUInt16LE(20, 4); // version made by
     cd.writeUInt16LE(20, 6); // version needed
     cd.writeUInt16LE(0x0800, 8);
-    cd.writeUInt16LE(e.method, 10);
+    cd.writeUInt16LE(entry.method, 10);
     cd.writeUInt16LE(time, 12);
     cd.writeUInt16LE(date, 14);
-    cd.writeUInt32LE(e.crc, 16);
-    cd.writeUInt32LE(e.comp.length, 20);
-    cd.writeUInt32LE(e.usize, 24);
+    cd.writeUInt32LE(entry.crc, 16);
+    cd.writeUInt32LE(entry.comp.length, 20);
+    cd.writeUInt32LE(entry.usize, 24);
     cd.writeUInt16LE(nameBuf.length, 28);
-    cd.writeUInt32LE(e.offset, 42);
-    central.push(cd, nameBuf);
+    cd.writeUInt32LE(entry.offset, 42);
+    centralParts.push(cd, nameBuf);
   }
-  const centralBuf = Buffer.concat(central);
-  let offset = 0;
-  for (const c of chunks) offset += c.length;
+
+  const central = Buffer.concat(centralParts);
+
+  // End of central directory.
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(entries.length, 8);
   eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralBuf.length, 12);
-  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt32LE(central.length, 12);
+  eocd.writeUInt32LE(localParts.reduce((n, b) => n + b.length, 0), 16);
+
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, Buffer.concat([...chunks, centralBuf, eocd]));
+  fs.writeFileSync(out, Buffer.concat([...localParts, central, eocd]));
 }
 
-// ------------------------------------------------------------------ paket
+// ---------------------------------------------------------------------------
+// Packaging
+// ---------------------------------------------------------------------------
+
+/** Every file under dir (recursive), skipping excluded folders and project outputs. */
 function collectFiles(dir: string, base = dir, acc: string[] = []): string[] {
   for (const name of fs.readdirSync(dir)) {
     const p = path.join(dir, name);
     const rel = path.relative(base, p);
     const parts = rel.split(path.sep);
     if (parts.some((x) => EXCLUDE_DIRS.has(x))) continue;
+
     const st = fs.statSync(p);
     if (st.isDirectory()) collectFiles(p, base, acc);
     else if (parts[0] === 'projects' && path.basename(p) !== 'README.md') continue;
@@ -175,43 +192,52 @@ function collectFiles(dir: string, base = dir, acc: string[] = []): string[] {
   return acc;
 }
 
+/** Build `<NAME>.zip` from a skill folder (skill folder at the top level of the archive). */
 export function buildZip(skillDir: string, out: string): string {
   const entries: ZipEntry[] = [];
-  for (const f of collectFiles(skillDir).sort()) {
-    const rel = path.relative(skillDir, f);
-    const data = fs.readFileSync(f);
-    const comp = zlib.deflateRawSync(data, { level: 6 });
+
+  for (const file of collectFiles(skillDir).sort()) {
+    const rel = path.relative(skillDir, file);
+    const data = fs.readFileSync(file);
     entries.push({
       name: `${NAME}/${rel.split(path.sep).join('/')}`,
       crc: crc32(data),
-      method: 8,
-      comp,
+      method: 8, // deflate
+      comp: zlib.deflateRawSync(data, { level: 6 }),
       usize: data.length,
       offset: 0,
     });
   }
-  // offset lokal dihitung saat penulisan → susun ulang berdasarkan urutan nyata
-  let off = 0;
-  for (const e of entries) {
-    e.offset = off;
-    off += 30 + Buffer.byteLength(e.name, 'utf8') + e.comp.length;
+
+  // Local header offsets depend on the final order.
+  let offset = 0;
+  for (const entry of entries) {
+    entry.offset = offset;
+    offset += 30 + Buffer.byteLength(entry.name, 'utf8') + entry.comp.length;
   }
+
   writeZip(entries, out);
   return out;
 }
 
 export interface Packages { skill: string; zip: string }
 
+/**
+ * Build the Claude.ai packages: `<name>.skill` (MAIN - sent in chat, the file
+ * card has a **Save plugin** button) and `<name>.zip` (BACKUP - manual upload).
+ * Both are identical ZIP archives with the skill folder at the top level.
+ */
 export function buildPackages(skillDir: string, outDir: string): Packages {
-  /** Buat paket untuk Claude.ai: `<nama>.skill` (UTAMA — dikirim ke user di chat, kartunya punya tombol
-   * **Save plugin**) dan `<nama>.zip` (CADANGAN — upload manual). Isinya identik (format ZIP, folder skill di level teratas). */
-  const z = buildZip(skillDir, path.join(outDir, `${NAME}.zip`));
-  const sk = path.join(outDir, `${NAME}.skill`);
-  fs.copyFileSync(z, sk);
-  return { skill: sk, zip: z };
+  const zip = buildZip(skillDir, path.join(outDir, `${NAME}.zip`));
+  const skill = path.join(outDir, `${NAME}.skill`);
+  fs.copyFileSync(zip, skill);
+  return { skill, zip };
 }
 
-// ------------------------------------------------------------------ status Blender
+// ---------------------------------------------------------------------------
+// Blender status (before installation)
+// ---------------------------------------------------------------------------
+
 interface BlenderStatus {
   path: string | null;
   version: string | null;
@@ -223,48 +249,53 @@ interface BlenderStatus {
   text: string;
 }
 
-/** Ambil JSON `{blender, hardware}` dari `node scripts/sa.ts blender [--test]`. */
+/** Extract the balanced {...} object that contains "blender" from sa.ts stdout. */
 function saBlender(skillDir: string, test: boolean): { blender?: any; hardware?: any } | null {
   const sa = path.join(skillDir, 'scripts', 'sa.ts');
   if (!fs.existsSync(sa)) return null;
-  const r = spawnSync(
+
+  const res = spawnSync(
     process.execPath,
     [sa, 'blender', ...(test ? ['--test'] : [])],
     { encoding: 'utf8', timeout: 20 * 60 * 1000, stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  if (r.status !== 0 || !r.stdout) return null;
-  // ambil objek JSON yang memuat kunci "blender" (stdout boleh diawali progres)
-  const key = r.stdout.indexOf('"blender"');
+  if (res.status !== 0 || !res.stdout) return null;
+
+  // stdout may contain progress lines before the JSON - find the object by key.
+  const key = res.stdout.indexOf('"blender"');
   if (key < 0) return null;
-  let start = r.stdout.lastIndexOf('{', key);
+
+  let start = res.stdout.lastIndexOf('{', key);
   while (start >= 0) {
-    const end = matchBrace(r.stdout, start);
+    const end = matchingBrace(res.stdout, start);
     if (end > start) {
       try {
-        const obj = JSON.parse(r.stdout.slice(start, end + 1));
+        const obj = JSON.parse(res.stdout.slice(start, end + 1));
         if (obj && typeof obj === 'object' && 'blender' in obj) return obj;
       } catch {
-        /* coba kandidat sebelumnya */
+        /* try an earlier candidate */
       }
     }
-    start = r.stdout.lastIndexOf('{', start - 1);
+    start = res.stdout.lastIndexOf('{', start - 1);
   }
   return null;
 }
 
-function matchBrace(s: string, open: number): number {
+/** Index of the closing brace matching the opening one (string-aware). */
+function matchingBrace(s: string, open: number): number {
   let depth = 0;
-  let inStr = false;
-  let esc = false;
+  let inString = false;
+  let escaped = false;
+
   for (let i = open; i < s.length; i++) {
     const c = s[i];
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === '\\') esc = true;
-      else if (c === '"') inStr = false;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
       continue;
     }
-    if (c === '"') inStr = true;
+    if (c === '"') inString = true;
     else if (c === '{') depth++;
     else if (c === '}') {
       depth--;
@@ -290,105 +321,100 @@ function versionGte(a: number[], b: number[]): boolean {
   return true;
 }
 
-function blenderStatus(rep: any, hw: any): BlenderStatus {
-  /** Status Blender SEBELUM instal: ada/tidak, versi, kelayakan hardware, dan alasan bila tidak dipakai. */
-  const path_ = rep?.path ?? null;
-  const verStr: string | null = rep?.version ?? null;
-  const ver = parseVersion(verStr);
-  const hwOk = Boolean(hw?.hardware_ok);
-  const gpus: any[] = hw?.gpus ?? [];
+/** Feasibility summary of Blender BEFORE anything is installed. */
+function blenderStatus(report: any, hardware: any): BlenderStatus {
+  const binPath = report?.path ?? null;
+  const versionStr: string | null = report?.version ?? null;
+  const version = parseVersion(versionStr);
+
+  const hwOk = Boolean(hardware?.hardware_ok);
+  const gpus: any[] = hardware?.gpus ?? [];
   const gpuNames = gpus.map((g: any) => g?.name ?? '').filter(Boolean);
-  const gpusTxt = gpuNames.join(', ') || 'tidak terdeteksi';
-  const ram: number | null = typeof hw?.ram_gb === 'number' ? hw.ram_gb : null;
-  const whyHw: string[] = [];
+  const gpuText = gpuNames.join(', ') || 'not detected';
+  const ram: number | null = typeof hardware?.ram_gb === 'number' ? hardware.ram_gb : null;
+
+  // Explain WHY the hardware is judged insufficient.
+  const reasons: string[] = [];
   if (!hwOk) {
     const soft = /basic render|llvmpipe|swiftshader|software|virtual|vmware|virtualbox|parallels/i;
     if (!gpus.length || gpus.every((g: any) => soft.test(String(g?.name ?? '')))) {
-      whyHw.push('tidak ada GPU asli (hanya GPU software/virtual) — Eevee butuh GPU');
+      reasons.push('no real GPU (software/virtual adapter only) - Eevee needs a GPU');
     }
-    if (ram !== null && ram < 8) whyHw.push(`RAM ${ram} GB < 8 GB`);
+    if (ram !== null && ram < 8) reasons.push(`RAM ${ram} GB < 8 GB`);
   }
+
   const st: BlenderStatus = {
-    path: path_,
-    version: verStr,
+    path: binPath,
+    version: versionStr,
     hw_ok: hwOk,
-    gpus: gpusTxt,
+    gpus: gpuText,
     ram,
-    why_hw: whyHw.join('; ') || null,
+    why_hw: reasons.join('; ') || null,
     case: 'weak',
     text: '',
   };
-  const minTxt = `${MIN_VERSION[0]}.${MIN_VERSION[1]}`;
-  if (path_ && ver && versionGte(ver, MIN_VERSION)) {
+
+  const minText = `${MIN_BLENDER_VERSION[0]}.${MIN_BLENDER_VERSION[1]}`;
+
+  if (binPath && version && versionGte(version, MIN_BLENDER_VERSION)) {
     st.case = 'ready';
     st.text = `Blender ${st.version} terdeteksi → diuji render Eevee setelah instal; lolos = engine 3D default`;
-  } else if (path_) {
+  } else if (binPath) {
     st.case = 'old';
-    st.text =
-      `Blender ${st.version || '?'} terlalu lama (butuh ≥ ${minTxt} untuk Eevee Next) → ` +
-      (st.hw_ok ? 'perbarui dengan --blender' : `komputer kurang mumpuni (${st.why_hw}) → Babylon.js`);
+    st.text = `Blender ${st.version || '?'} is too old (requires ≥ ${minText} for Eevee Next) → ` +
+      (st.hw_ok ? 'update with --blender' : `computer is underpowered (${st.why_hw}) → Babylon.js`);
   } else if (st.hw_ok) {
     st.case = 'install';
-    st.text =
-      `Blender belum terpasang; komputer MUMPUNI (GPU: ${gpusTxt}; RAM: ${ram} GB) → DISARANKAN instal Blender ` +
-      '(tambahkan --blender, ±400 MB dari sumber resmi). Tanpa Blender → Babylon.js';
+    st.text = `Blender not installed; the computer is CAPABLE (GPU: ${gpuText}; RAM: ${ram} GB) → installing Blender is RECOMMENDED ` +
+      '(add --blender, ±400 MB from the official source). Without Blender → Babylon.js';
   } else {
     st.case = 'weak';
-    st.text = `Blender tidak disarankan: komputer kurang mumpuni (${st.why_hw || 'hardware tidak terdeteksi'}) → Babylon.js`;
+    st.text = `Blender not recommended: computer is underpowered (${st.why_hw || 'hardware not detected'}) → Babylon.js`;
   }
+
   return st;
 }
 
-// ------------------------------------------------------------------ instal sistem
+// ---------------------------------------------------------------------------
+// System package installation (official package managers only)
+// ---------------------------------------------------------------------------
+
 function systemInstall(tool: 'ffmpeg' | 'node' | 'blender'): boolean {
-  const osname = process.platform;
+  const platform = process.platform;
   let cmd: string[];
-  if (osname === 'win32' && whichSync('winget')) {
-    const pkg = { ffmpeg: 'Gyan.FFmpeg', node: 'OpenJS.NodeJS.LTS', blender: 'BlenderFoundation.Blender' }[tool];
+
+  if (platform === 'win32' && whichSync('winget')) {
+    const pkg = {
+      ffmpeg: 'Gyan.FFmpeg',
+      node: 'OpenJS.NodeJS.LTS',
+      blender: 'BlenderFoundation.Blender',
+    }[tool];
     cmd = ['winget', 'install', '--id', pkg, '-e', '--accept-source-agreements', '--accept-package-agreements'];
-  } else if (osname === 'darwin' && whichSync('brew')) {
+  } else if (platform === 'darwin' && whichSync('brew')) {
     cmd = ['brew', 'install', ...(tool === 'blender' ? ['--cask', 'blender'] : [tool])];
-  } else if (osname === 'linux' && tool === 'blender') {
-    if (!whichSync('snap')) return false; // paket apt sering versi lama (< 4.2) → arahkan ke blender.org
+  } else if (platform === 'linux' && tool === 'blender') {
+    // Distro apt packages are often < 4.2 → prefer snap, else point at blender.org.
+    if (!whichSync('snap')) return false;
     cmd = ['sudo', 'snap', 'install', 'blender', '--classic'];
-  } else if (osname === 'linux' && whichSync('apt-get')) {
-    const pkg = { ffmpeg: ['ffmpeg'], node: ['nodejs', 'npm'], blender: [] }[tool];
-    if (!pkg.length) return false;
-    cmd = ['sudo', 'apt-get', 'install', '-y', ...pkg];
+  } else if (platform === 'linux' && whichSync('apt-get')) {
+    const pkgs = { ffmpeg: ['ffmpeg'], node: ['nodejs', 'npm'], blender: [] }[tool];
+    if (!pkgs.length) return false;
+    cmd = ['sudo', 'apt-get', 'install', '-y', ...pkgs];
   } else {
     return false;
   }
+
   const rc = runCmd(cmd);
   if (rc !== 0) {
-    say(`  ! gagal (kode ${rc})`);
+    say(`  ! failed (code ${rc})`);
     return false;
   }
   return true;
 }
 
-// ------------------------------------------------------------------ salin skill
-function copySkill(dest: string): void {
-  const destRoot = path.dirname(path.dirname(dest)); // ~/.claude (di atas skills/)
-  let keep: { name: string; from: string; to: string }[] = [];
-  if (fs.existsSync(dest)) {
-    const backup = path.join(destRoot, 'skill-backups', `${NAME}-${stamp()}`);
-    fs.mkdirSync(path.dirname(backup), { recursive: true });
-    keep = ['node_modules']
-      .map((d) => ({ name: d, from: path.join(dest, d), to: path.join(path.dirname(dest), `.${NAME}-${d}-keep`) }))
-      .filter((k) => fs.existsSync(k.from));
-    for (const k of keep) {
-      if (fs.existsSync(k.to)) fs.rmSync(k.to, { recursive: true, force: true });
-      fs.renameSync(k.from, k.to);
-    }
-    fs.renameSync(dest, backup);
-    say(`  versi lama dipindah ke ${backup}`);
-  }
-  fs.cpSync(SRC, dest, {
-    recursive: true,
-    filter: (src) => !src.split(path.sep).some((p) => EXCLUDE_DIRS.has(p)),
-  });
-  for (const k of keep) fs.renameSync(k.to, k.from);
-}
+// ---------------------------------------------------------------------------
+// Copying the skill
+// ---------------------------------------------------------------------------
 
 function stamp(): string {
   const d = new Date();
@@ -396,7 +422,48 @@ function stamp(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-// ------------------------------------------------------------------ argumen
+/**
+ * Copy the skill to dest. An existing install is moved to a timestamped
+ * backup folder first; its node_modules is preserved to avoid re-downloading.
+ */
+function copySkill(dest: string): void {
+  const destRoot = path.dirname(path.dirname(dest)); // ~/.claude (above skills/)
+
+  let preserved: Array<{ name: string; from: string; to: string }> = [];
+  if (fs.existsSync(dest)) {
+    const backup = path.join(destRoot, 'skill-backups', `${NAME}-${stamp()}`);
+    fs.mkdirSync(path.dirname(backup), { recursive: true });
+
+    // Move node_modules aside so it survives the swap.
+    preserved = ['node_modules']
+      .map((d) => ({
+        name: d,
+        from: path.join(dest, d),
+        to: path.join(path.dirname(dest), `.${NAME}-${d}-keep`),
+      }))
+      .filter((k) => fs.existsSync(k.from));
+
+    for (const k of preserved) {
+      if (fs.existsSync(k.to)) fs.rmSync(k.to, { recursive: true, force: true });
+      fs.renameSync(k.from, k.to);
+    }
+
+    fs.renameSync(dest, backup);
+    say(`  old version moved to ${backup}`);
+  }
+
+  fs.cpSync(SRC, dest, {
+    recursive: true,
+    filter: (src) => !src.split(path.sep).some((p) => EXCLUDE_DIRS.has(p)),
+  });
+
+  for (const k of preserved) fs.renameSync(k.to, k.from);
+}
+
+// ---------------------------------------------------------------------------
+// CLI arguments
+// ---------------------------------------------------------------------------
+
 interface Opts {
   yes: boolean;
   scope: 'user' | 'project';
@@ -408,111 +475,119 @@ interface Opts {
   plan: boolean;
 }
 
-const HELP = `Installer skill "Stickman Skill" (SoTeen Studio).
+const HELP = `Stickman Skill installer (SoTeen Studio).
 
-Dijalankan dari root repo hasil \`git clone\`:
+Run from the root of a freshly cloned repo:
 
-    node install.ts            # tampilkan rencana lalu minta konfirmasi
-    node install.ts --yes      # langsung jalan (pakai SETELAH user menyetujui di chat)
+    node install.ts            # show the plan, then ask for confirmation
+    node install.ts --yes      # run immediately (use AFTER the user agreed in chat)
 
-Opsi:
-    --scope user|project   user  → ~/.claude/skills/ (default, aktif di semua project Claude Code)
+Options:
+    --scope user|project   user    → ~/.claude/skills/ (default; active in every Claude Code project)
                            project → <project-dir>/.claude/skills/
-    --project-dir PATH     folder project untuk --scope project (default: folder kerja saat ini)
-    --system-deps          izinkan instal FFmpeg/Node.js/pnpm lewat package manager resmi OS (winget / Homebrew / apt)
-    --no-babylon           lewati Babylon.js (engine 3D memakai Lite3D bawaan); --no-three = alias lama
-    --blender              izinkan instal/perbarui Blender dari sumber resmi bila komputer mumpuni
-    --plan                 hanya tampilkan rencana & status lalu keluar
-    --skip-test            lewati self-test (termasuk uji render Blender)
+    --project-dir PATH     project folder for --scope project (default: current directory)
+    --system-deps          allow FFmpeg/Node.js/pnpm installation via the official OS package manager
+    --no-babylon           skip Babylon.js (3D falls back to the built-in Lite3D); --no-three = legacy alias
+    --blender              allow Blender install/update from official sources when the computer is capable
+    --plan                 print the plan & status, then exit
+    --skip-test            skip the self-test (including the Blender render test)
 
-Prasyarat: Node.js ≥ 22.18 (skrip TypeScript dijalankan native) + pnpm, FFmpeg, opsional Blender ≥ 4.2.
-Engine 3D: Blender Eevee (bila terpasang & lolos uji) → Babylon.js → Lite3D.
+Prerequisites: Node.js ≥ 22.18 (native TypeScript) + pnpm, FFmpeg, optional Blender ≥ 4.2.
+3D engine: Blender Eevee (installed & tested) → Babylon.js → Lite3D.
 `;
 
 function parseArgs(argv: string[]): Opts {
-  const o: Opts = {
+  const opts: Opts = {
     yes: false, scope: 'user', projectDir: '.', systemDeps: false,
     noBabylon: false, skipTest: false, blender: false, plan: false,
   };
+
+  /** Read `--flag value` or `--flag=value`. Returns [value, newIndex]. */
   const value = (flag: string, i: number): [string, number] => {
-    const a = argv[i];
-    const eq = a.indexOf('=');
-    if (eq > 0) return [a.slice(eq + 1), i];
-    if (i + 1 >= argv.length) {
-      eprintExit(`installer: opsi ${flag} butuh nilai`, 2);
-    }
+    const arg = argv[i];
+    const eq = arg.indexOf('=');
+    if (eq > 0) return [arg.slice(eq + 1), i];
+    if (i + 1 >= argv.length) fail(`installer: option ${flag} needs a value`, 2);
     return [argv[i + 1], i + 1];
   };
+
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--yes') o.yes = true;
-    else if (a === '--scope') {
+    const arg = argv[i];
+
+    if (arg === '--yes') opts.yes = true;
+    else if (arg === '--scope') {
       const [v, ni] = value('--scope', i);
       i = ni;
-      if (v !== 'user' && v !== 'project') eprintExit('installer: --scope harus user|project', 2);
-      o.scope = v;
-    } else if (a.startsWith('--scope=')) o.scope = a.slice(8) as 'user' | 'project';
-    else if (a === '--project-dir') {
+      if (v !== 'user' && v !== 'project') fail('installer: --scope must be user|project', 2);
+      opts.scope = v;
+    } else if (arg.startsWith('--scope=')) {
+      opts.scope = arg.slice(8) as 'user' | 'project';
+    } else if (arg === '--project-dir') {
       const [v, ni] = value('--project-dir', i);
       i = ni;
-      o.projectDir = v;
-    } else if (a.startsWith('--project-dir=')) o.projectDir = a.slice(14);
-    else if (a === '--system-deps') o.systemDeps = true;
-    else if (a === '--no-babylon' || a === '--no-three') o.noBabylon = true;
-    else if (a === '--skip-test') o.skipTest = true;
-    else if (a === '--blender') o.blender = true;
-    else if (a === '--plan') o.plan = true;
-    else if (a === '-h' || a === '--help') {
+      opts.projectDir = v;
+    } else if (arg.startsWith('--project-dir=')) {
+      opts.projectDir = arg.slice(14);
+    } else if (arg === '--system-deps') opts.systemDeps = true;
+    else if (arg === '--no-babylon' || arg === '--no-three') opts.noBabylon = true;
+    else if (arg === '--skip-test') opts.skipTest = true;
+    else if (arg === '--blender') opts.blender = true;
+    else if (arg === '--plan') opts.plan = true;
+    else if (arg === '-h' || arg === '--help') {
       say(HELP);
       process.exit(0);
-    } else eprintExit(`installer: opsi tidak dikenal: ${a}`, 2);
+    } else fail(`installer: unknown option: ${arg}`, 2);
   }
-  return o;
+  return opts;
 }
 
-function eprintExit(msg: string, code: number): never {
-  console.error(msg);
+function fail(message: string, code: number): never {
+  console.error(message);
   process.exit(code);
 }
 
+/** Read one line from stdin (null when the stream closes without input). */
 function ask(question: string): Promise<string | null> {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   return new Promise((resolve) => {
-    let done = false;
+    let settled = false;
     rl.on('close', () => {
-      if (!done) {
-        done = true;
-        resolve(null);
-      }
+      if (settled) return;
+      settled = true;
+      resolve(null);
     });
-    rl.question(question, (ans) => {
-      if (!done) {
-        done = true;
-        resolve(ans);
+    rl.question(question, (answer) => {
+      if (!settled) {
+        settled = true;
+        resolve(answer);
       }
       rl.close();
     });
   });
 }
 
-// ------------------------------------------------------------------ main
-export async function main(argv: string[]): Promise<number> {
-  const a = parseArgs(argv);
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
 
+export async function main(argv: string[]): Promise<number> {
+  const opts = parseArgs(argv);
+
+  // Native TypeScript needs Node 22.18+.
   const [maj, min] = process.versions.node.split('.').map(Number);
   if (maj < 22 || (maj === 22 && min < 18)) {
-    eprintExit(
-      `Butuh Node.js ≥ 22.18 (terpasang: ${process.versions.node}). Unduh dari https://nodejs.org ` +
+    fail(
+      `Node.js ≥ 22.18 required (installed: ${process.versions.node}). Download from https://nodejs.org ` +
       '(atau winget install OpenJS.NodeJS.LTS).',
       1,
     );
   }
 
-  const destRoot =
-    a.scope === 'user'
-      ? path.join(os.homedir(), '.claude', 'skills')
-      : path.join(path.resolve(a.projectDir), '.claude', 'skills');
+  const destRoot = opts.scope === 'user'
+    ? path.join(os.homedir(), '.claude', 'skills')
+    : path.join(path.resolve(opts.projectDir), '.claude', 'skills');
   const dest = path.join(destRoot, NAME);
+
   const have: Record<string, boolean> = {
     ffmpeg: Boolean(whichSync('ffmpeg')),
     ffprobe: Boolean(whichSync('ffprobe')),
@@ -521,84 +596,92 @@ export async function main(argv: string[]): Promise<number> {
     npm: Boolean(whichSync('npm')),
   };
 
-  say('=== Stickman Skill — installer ===');
-  say(`Tujuan skill     : ${dest}`);
+  say('=== Stickman Skill - installer ===');
+  say(`Skill destination: ${dest}`);
   say(`Node.js          : ${process.versions.node} (${process.execPath})`);
-  say(`FFmpeg/FFprobe   : ${have.ffmpeg && have.ffprobe ? 'ada' : 'TIDAK ADA'}`);
-  say(`pnpm             : ${have.pnpm ? 'ada' : 'tidak ada (Babylon.js dilewati → Lite3D)'}`);
+  say(`FFmpeg/FFprobe   : ${have.ffmpeg && have.ffprobe ? 'present' : 'MISSING'}`);
+  say(`pnpm             : ${have.pnpm ? 'present' : 'missing (Babylon.js skipped → Lite3D)'}`);
 
-  // status Blender SEBELUM instal (deteksi saja, tanpa render)
+  // Blender status BEFORE installing: detection only, no render.
   const pre = saBlender(SRC, false);
   const bl = blenderStatus(pre?.blender, pre?.hardware);
   say(`Blender (Eevee)  : ${bl.text}`);
-  say('Akan dilakukan   :');
-  say('  1. salin skill ke folder tujuan');
-  say('  2. pnpm install (registry npm resmi) di folder skill → dependensi + vendor Babylon.js');
-  say('  3. pnpm exec playwright install chromium (installer resmi Playwright)');
-  if (!a.noBabylon) say('  4. siapkan Babylon.js → engine/vendor/ (bila belum ada)');
-  if (a.systemDeps) say('  +  instal FFmpeg/Node.js/pnpm yang belum ada via package manager resmi OS');
-  if (a.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
-    say('  +  instal/perbarui Blender via package manager resmi OS (winget / Homebrew cask / snap)');
-  } else if (a.blender && !bl.hw_ok && bl.case !== 'ready') {
-    say(`  (--blender diabaikan: ${bl.why_hw || 'komputer kurang mumpuni'})`);
+
+  say('Will do:');
+  say('  1. copy the skill to the destination folder');
+  say('  2. pnpm install (official npm registry) in the skill folder → dependencies + Babylon.js vendor');
+  say('  3. pnpm exec playwright install chromium (official Playwright installer)');
+  if (!opts.noBabylon) say('  4. prepare Babylon.js → engine/vendor/ (if missing)');
+  if (opts.systemDeps) say('  +  install missing FFmpeg/Node.js/pnpm via the official OS package manager');
+  if (opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
+    say('  +  install/update Blender via the official OS package manager (winget / Homebrew cask / snap)');
+  } else if (opts.blender && !bl.hw_ok && bl.case !== 'ready') {
+    say(`  (--blender ignored: ${bl.why_hw || 'computer is underpowered'})`);
   }
-  say('  5. self-test render (2D, 3D Lite, 3D Babylon.js, audio, ekspor MP4) + uji render Blender Eevee (bila ada)');
-  say('  6. buat dist/stickman-skill.skill (+ .zip cadangan) untuk Claude.ai');
-  if (a.plan) {
+  say('  5. render self-test (2D, 3D Lite, 3D Babylon.js, audio, MP4 export) + Blender Eevee render test (if available)');
+  say('  6. build dist/stickman-skill.skill (+ .zip backup) for Claude.ai');
+
+  if (opts.plan) {
     say(
-      '\n(--plan: tidak ada yang diubah. Sampaikan rencana di atas ke user; setelah setuju jalankan dengan --yes' +
-        (a.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok ? ' --blender' : '') +
-        ')',
+      '\n(--plan: nothing was changed. Present the plan above to the user; after approval run with --yes' +
+      (opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok ? ' --blender' : '') +
+      ')',
     );
     return 0;
   }
-  if (!a.yes) {
-    const ans = await ask('\nLanjutkan? [y/N] ');
-    if (ans === null) {
-      eprintExit('\nDibatalkan: tidak ada input. Setelah user setuju, jalankan dengan --yes.', 1);
+
+  if (!opts.yes) {
+    const answer = await ask('\nContinue? [y/N] ');
+    if (answer === null) {
+      fail('\nCancelled: no input. Once the user agrees, run with --yes.', 1);
     }
-    if (!['y', 'ya', 'yes'].includes(ans.trim().toLowerCase())) {
-      say('Dibatalkan.');
+    if (!['y', 'ya', 'yes'].includes(answer.trim().toLowerCase())) {
+      say('Cancelled.');
       return 1;
     }
   }
 
+  // ---- system prerequisites ----
+
   if (!(have.ffmpeg && have.ffprobe)) {
-    if (a.systemDeps && systemInstall('ffmpeg')) {
-      say('  FFmpeg terpasang — mungkin perlu membuka terminal baru agar PATH terbaca.');
+    if (opts.systemDeps && systemInstall('ffmpeg')) {
+      say('  FFmpeg installed - you may need a new terminal for PATH to refresh.');
       have.ffmpeg = Boolean(whichSync('ffmpeg'));
       have.ffprobe = Boolean(whichSync('ffprobe'));
     } else {
-      say('\n! FFmpeg belum ada. Instal dari sumber resmi: https://ffmpeg.org/download.html');
+      say('\n! FFmpeg is missing. Install from the official source: https://ffmpeg.org/download.html');
       say('  Windows: winget install --id Gyan.FFmpeg -e   |  macOS: brew install ffmpeg  |  Linux: sudo apt install ffmpeg');
-      say('  (atau jalankan ulang installer dengan --system-deps)\n');
+      say('  (or re-run the installer with --system-deps)\n');
     }
   }
+
   if (!have.pnpm) {
-    if (a.systemDeps && have.npm) {
+    if (opts.systemDeps && have.npm) {
       say('\n[+] pnpm (registry npm resmi)…');
       runCmd(['npm', 'install', '--global', 'pnpm']);
       have.pnpm = Boolean(whichSync('pnpm'));
     }
     if (!have.pnpm) {
-      say('\n! pnpm belum ada. Instal dari sumber resmi: `npm install -g pnpm` atau `corepack enable`');
-      say('  (Node.js: https://nodejs.org — atau jalankan ulang installer dengan --system-deps)\n');
+      say('\n! pnpm is missing. Install from the official source: `npm install -g pnpm` or `corepack enable`');
+      say('  (Node.js: https://nodejs.org - or re-run the installer with --system-deps)\n');
     }
   }
 
-  if (a.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
-    say('\n[0] Blender (sumber resmi)…');
+  // ---- optional Blender install ----
+  if (opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
+    say('\n[0] Blender (official source)…');
     if (systemInstall('blender')) {
-      say('  Blender terpasang.');
+      say('  Blender installed.');
     } else {
       say(
-        '  ! Blender tidak bisa dipasang otomatis di sistem ini. Unduh manual: https://www.blender.org/download/ ' +
-          'lalu jalankan ulang installer. Sementara itu engine 3D memakai Babylon.js.',
+        '  ! Blender cannot be installed automatically on this system. Download manually: https://www.blender.org/download/ ' +
+        'then re-run the installer. Meanwhile the 3D engine uses Babylon.js.',
       );
     }
   }
 
-  say('\n[1] Menyalin skill…');
+  // ---- copy + dependencies ----
+  say('\n[1] Copying the skill…');
   fs.mkdirSync(destRoot, { recursive: true });
   copySkill(dest);
 
@@ -606,86 +689,90 @@ export async function main(argv: string[]): Promise<number> {
   if (have.pnpm) {
     runCmd(['pnpm', 'install'], { cwd: dest });
   } else {
-    say('  ! pnpm tidak ada → dependensi tidak dipasang (Lite3D tetap bisa dipakai).');
+    say('  ! pnpm missing → dependencies not installed (Lite3D still works).');
   }
 
-  say('\n[3] Chromium untuk Playwright (installer resmi)…');
-  const rcPlay = have.pnpm ? runCmd(['pnpm', 'exec', 'playwright', 'install', 'chromium'], { cwd: dest }) : 1;
-  if (rcPlay !== 0) {
-    say('  ! gagal mengunduh Chromium Playwright. Render akan mencoba Chrome/Edge yang sudah terpasang.');
+  say('\n[3] Chromium for Playwright (official installer)…');
+  const playRc = have.pnpm ? runCmd(['pnpm', 'exec', 'playwright', 'install', 'chromium'], { cwd: dest }) : 1;
+  if (playRc !== 0) {
+    say('  ! Chromium download failed. Rendering will try an already-installed Chrome/Edge.');
   }
-  if (process.platform === 'linux' && a.systemDeps && have.pnpm) {
+  if (process.platform === 'linux' && opts.systemDeps && have.pnpm) {
     runCmd(['pnpm', 'exec', 'playwright', 'install-deps', 'chromium'], { cwd: dest });
   }
 
+  // ---- Babylon.js vendor bundle ----
   let babylonOk = false;
   const vendorFile = path.join(dest, 'engine', 'vendor', 'babylon.module.js');
-  if (!a.noBabylon) {
+  if (!opts.noBabylon) {
     say('\n[4] Babylon.js (registry npm resmi)…');
     if (!fs.existsSync(vendorFile) && have.pnpm) {
-      const rcVendor = runCmd([process.execPath, path.join(dest, 'scripts', 'vendor.ts')], { cwd: dest });
-      if (rcVendor !== 0) say('  ! vendor gagal — jalankan: pnpm install (di folder skill)');
+      const vendorRc = runCmd([process.execPath, path.join(dest, 'scripts', 'vendor.ts')], { cwd: dest });
+      if (vendorRc !== 0) say('  ! vendor failed - run: pnpm install (in the skill folder)');
     }
     babylonOk = fs.existsSync(vendorFile);
-    if (!babylonOk) say('  ! Babylon.js tidak terpasang — engine 3D memakai Lite3D.');
+    if (!babylonOk) say('  ! Babylon.js not installed - the 3D engine uses Lite3D.');
   } else if (!have.pnpm) {
-    say('\n[4] pnpm tidak ada → Babylon.js dilewati (Lite3D dipakai).');
+    say('\n[4] pnpm missing → Babylon.js skipped (Lite3D is used).');
   }
 
+  // ---- self-test ----
   let testOk: boolean | null = null;
-  if (!a.skipTest && have.ffmpeg) {
+  if (!opts.skipTest && have.ffmpeg) {
     say('\n[5] Self-test…');
     const args = [path.join(dest, 'scripts', 'sa.ts'), 'selftest', ...(babylonOk ? ['--babylon'] : [])];
     testOk = runCmd([process.execPath, ...args], { cwd: dest }) === 0;
   }
 
-  // uji Blender nyata → menentukan engine 3D default (disimpan untuk `sa.ts new`)
-  let blp: any = null;
-  if (!a.skipTest) {
-    say('\n[5b] Uji render Blender Eevee…');
+  // Real Blender render test → decides the default 3D engine (saved for `sa.ts new`).
+  let blenderProbe: any = null;
+  if (!opts.skipTest) {
+    say('\n[5b] Blender Eevee render test…');
     try {
       const out = saBlender(dest, true);
-      blp = out?.blender ?? null;
-      if (blp?.tested) {
+      blenderProbe = out?.blender ?? null;
+      if (blenderProbe?.tested) {
         fs.writeFileSync(
           path.join(dest, '.blender_probe.json'),
-          JSON.stringify({ ...blp, verified: Boolean(blp.ok) }, null, 2),
+          JSON.stringify({ ...blenderProbe, verified: Boolean(blenderProbe.ok) }, null, 2),
           'utf8',
         );
       }
-      say(`  ${blp?.reason ?? 'uji Blender tidak menghasilkan alasan'}`);
+      say(`  ${blenderProbe?.reason ?? 'Blender test produced no reason'}`);
     } catch (e: any) {
-      say(`  ! uji Blender gagal: ${e?.message ?? e}`);
+      say(`  ! Blender test failed: ${e?.message ?? e}`);
     }
   }
 
+  // ---- engine summary ----
   let engine: string;
-  if (blp?.ok) {
-    engine = `Blender Eevee (semi-realistis) — ${blp.reason}`;
+  if (blenderProbe?.ok) {
+    engine = `Blender Eevee (semi-realistis) — ${blenderProbe.reason}`;
   } else {
     let why: string;
-    if (blp?.path) why = blp.reason;
-    else if (bl.case === 'install') {
-      why = 'Blender belum terpasang (komputer mumpuni — jalankan ulang dengan --blender untuk memasangnya)';
-    } else if (a.skipTest && bl.case === 'ready') why = 'belum diuji (--skip-test) — jalankan: node scripts/sa.ts check --test';
+    if (blenderProbe?.path) why = blenderProbe.reason;
+    else if (bl.case === 'install') why = 'Blender not installed (computer is capable - re-run with --blender to install it)';
+    else if (opts.skipTest && bl.case === 'ready') why = 'not tested (--skip-test) - run: node scripts/sa.ts check --test';
     else why = bl.why_hw || bl.text;
-    engine = `${babylonOk ? 'Babylon.js' : 'Lite3D'} — Blender tidak dipakai: ${why}`;
+    engine = `${babylonOk ? 'Babylon.js' : 'Lite3D'} - Blender not used: ${why}`;
   }
 
-  say('\n[6] Membuat paket untuk Claude.ai…');
-  const { skill: sk, zip: z } = buildPackages(dest, path.join(REPO, 'dist'));
-  const size = fs.statSync(sk).size / 1e6;
+  // ---- Claude.ai packages ----
+  say('\n[6] Building the Claude.ai package…');
+  const { skill, zip } = buildPackages(dest, path.join(REPO, 'dist'));
+  const sizeMb = fs.statSync(skill).size / 1e6;
 
   say('\n=== SELESAI ===');
   say(`Claude Code : skill terpasang di ${dest}`);
-  say('              buka sesi baru Claude Code lalu ketik: Mulai  (atau /skills untuk melihat daftar)');
-  say(`Claude.ai   : kirim/buka ${sk} (${size.toFixed(1)} MB) di chat Claude.ai → klik 'Save plugin' pada kartu filenya`);
-  say(`              cadangan: upload ${z} di Customize → Skills → + → Create skill → Upload a skill`);
+  say('              open a new Claude Code session and type: Start  (or /skills to list them)');
+  say(`Claude.ai   : kirim/buka ${skill} (${sizeMb.toFixed(1)} MB) di chat Claude.ai → klik 'Save plugin' pada kartu filenya`);
+  say(`              cadangan: upload ${zip} di Customize → Skills → + → Create skill → Upload a skill`);
   say("              (pastikan 'Code execution and file creation' aktif di Settings → Capabilities)");
-  say(`Babylon.js  : ${babylonOk ? 'terpasang & ikut di paket' : 'tidak terpasang (Lite3D dipakai)'}`);
+  say(`Babylon.js  : ${babylonOk ? 'installed & included in the package' : 'not installed (Lite3D is used)'}`);
   say(`Engine 3D   : ${engine}`);
   if (testOk !== null) say(`Self-test   : ${testOk ? 'LULUS' : 'GAGAL — lihat log di atas'}`);
-  if (!have.ffmpeg) say('PERHATIAN   : FFmpeg belum terpasang — render MP4 belum bisa jalan sampai FFmpeg diinstal.');
+  if (!have.ffmpeg) say('WARNING     : FFmpeg is missing - MP4 rendering will not work until it is installed.');
+
   return testOk === null || testOk ? 0 : 1;
 }
 

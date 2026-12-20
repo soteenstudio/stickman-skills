@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 /**
- * Perkiraan timing per kata TANPA transkrip JSON: dari file suara + naskah.
+ * Estimate per-word timing WITHOUT a JSON transcript: audio file + script.
  *
- * Urutan metode (otomatis memakai yang tersedia):
- *   1. ASR lokal via CLI `whisper` bila ada di PATH (word timestamps) → dicocokkan ke kata naskah (LCS).
- *   2. Analisis gelombang (murni JS): deteksi jeda/hening → batas kalimat dipetakan ke jeda terpanjang,
- *      kata dalam kalimat dibagi proporsional jumlah suku kata di sepanjang waktu bicara (hening dilewati).
+ * Methods, in order of preference (the best available is used):
+ *   1. Local ASR through the `whisper` CLI when present in PATH (word
+ *      timestamps) → matched against the script words (LCS).
+ *   2. Waveform analysis (pure JS): detect pauses/silence → sentence
+ *      boundaries snap to the longest pauses, words inside a sentence are
+ *      distributed proportionally to syllable count across speech time
+ *      (silence is skipped).
  *
- * Hasil: words.json (+ align_meta.json berisi metode & tingkat keyakinan). Timing metode 2 adalah PERKIRAAN —
- * akurasinya lebih rendah daripada transkrip per kata. Caption & sinkronisasi tetap dibuat, tetapi beri tahu user.
+ * Output: words.json (+ align_meta.json with the method and confidence).
+ * Method-2 timing is an ESTIMATE - less accurate than a real word
+ * transcript. Captions and sync are still produced, but tell the user.
  *
- * Pakai:  node scripts/audio_align.ts <project> --audio audio/narasi.mp3 --script naskah.txt
+ * Usage:  node scripts/audio_align.ts <project> --audio audio/narration.mp3 --script script.txt
  */
+
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,76 +25,99 @@ import { eprint, isMain, run, saveJson, which } from './common.ts';
 import { sentences, type Word } from './timeline.ts';
 
 const SR = 16000;
+const HOP_SECONDS = 0.01;
 
-function round3(x: number): number {
-  const v = Math.round(x * 1000);
-  return v / 1000;
-}
+const round3 = (x: number): number => Math.round(x * 1000) / 1000;
 
+// ---------------------------------------------------------------------------
+// Audio input
+// ---------------------------------------------------------------------------
+
+/** Decode any audio file to 16 kHz mono float32 through ffmpeg. */
 function loadPcm(file: string): Float32Array {
-  const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], {
-    encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, windowsHide: true,
-  });
-  if (r.error) throw new Error(`gagal menjalankan ffmpeg: ${r.error.message}`);
-  if (r.status !== 0) throw new Error(`ffmpeg gagal membaca audio: ${String(r.stderr ?? '').slice(0, 400)}`);
-  const raw = r.stdout;
+  const res = spawnSync(
+    'ffmpeg',
+    ['-v', 'error', '-i', file, '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'],
+    { encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, windowsHide: true },
+  );
+  if (res.error) throw new Error(`failed to run ffmpeg: ${res.error.message}`);
+  if (res.status !== 0) throw new Error(`ffmpeg could not read the audio: ${String(res.stderr ?? '').slice(0, 400)}`);
+
+  const raw = res.stdout;
   const n = Math.floor(raw.length / 2);
   const pcm = new Float32Array(n);
   for (let i = 0; i < n; i++) pcm[i] = raw.readInt16LE(i * 2) / 32768;
   return pcm;
 }
 
-function tokenize(script: string): string[] {
-  return script.trim().split(/\s+/).filter(Boolean);
-}
+// ---------------------------------------------------------------------------
+// Script tokens
+// ---------------------------------------------------------------------------
 
+const tokenize = (script: string): string[] => script.trim().split(/\s+/).filter(Boolean);
+
+/** Rough syllable count - drives proportional timing. */
 function syllables(word: string): number {
   const w = word.toLowerCase().replace(/[^a-zà-ɏ0-9]/g, '');
   if (!w) return 1;
   if (/^\d+$/.test(w)) return Math.max(2, w.length);
-  const n = (w.match(/[aiueoy]+/g) ?? []).length;
-  return Math.max(1, n);
+  const groups = (w.match(/[aiueoy]+/g) ?? []).length;
+  return Math.max(1, groups);
 }
 
-/** ASR opsional: CLI `whisper` bila tersedia di PATH (model base, word timestamps, output JSON). */
+// ---------------------------------------------------------------------------
+// Method 1: local ASR (optional)
+// ---------------------------------------------------------------------------
+
+/** Run the `whisper` CLI if installed. Returns [text, start, end] tuples or null. */
 function tryWhisper(audio: string): Array<[string, number, number]> | null {
   const bin = which('whisper');
   if (!bin) return null;
-  let td = '';
+
+  let tmpDir = '';
   try {
-    td = fs.mkdtempSync(path.join(os.tmpdir(), 'sa_asr_'));
-    const r = run([bin, audio, '--model', 'base', '--word_timestamps', 'True', '--output_format', 'json', '--output_dir', td],
-      { capture: true, timeout: 600000, check: false });
-    if (r.status !== 0) return null;
-    const f = fs.readdirSync(td).find((x) => x.endsWith('.json'));
-    if (!f) return null;
-    const data = JSON.parse(fs.readFileSync(path.join(td, f), 'utf8'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa_asr_'));
+    const res = run(
+      [bin, audio, '--model', 'base', '--word_timestamps', 'True', '--output_format', 'json', '--output_dir', tmpDir],
+      { capture: true, timeout: 600000, check: false },
+    );
+    if (res.status !== 0) return null;
+
+    const file = fs.readdirSync(tmpDir).find((x) => x.endsWith('.json'));
+    if (!file) return null;
+
+    const data = JSON.parse(fs.readFileSync(path.join(tmpDir, file), 'utf8'));
     const out: Array<[string, number, number]> = [];
-    for (const s of data?.segments ?? []) {
-      for (const w of s?.words ?? []) {
-        const t = String(w?.word ?? '').trim();
-        if (!t) continue;
-        out.push([t, Number(w?.start ?? 0), Number(w?.end ?? 0)]);
+    for (const seg of data?.segments ?? []) {
+      for (const w of seg?.words ?? []) {
+        const text = String(w?.word ?? '').trim();
+        if (!text) continue;
+        out.push([text, Number(w?.start ?? 0), Number(w?.end ?? 0)]);
       }
     }
     return out.length ? out : null;
   } catch {
     return null;
   } finally {
-    if (td) { try { fs.rmSync(td, { recursive: true, force: true }); } catch { /* abaikan */ } }
+    if (tmpDir) {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
   }
 }
 
-/** LCS/DP sederhana pengganti difflib.SequenceMatcher: blok kesamaan token naskah ↔ kata ASR. */
+/** Longest-common-subsequence blocks between two token lists. */
 function lcsBlocks(a: string[], b: string[]): Array<{ a: number; b: number; size: number }> {
-  const n = a.length, m = b.length;
-  const W = m + 1;
-  const dp = new Int32Array((n + 1) * W);
+  const n = a.length, m = b.length, width = m + 1;
+  const dp = new Int32Array((n + 1) * width);
+
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      dp[i * W + j] = a[i] === b[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+      dp[i * width + j] = a[i] === b[j]
+        ? dp[(i + 1) * width + j + 1] + 1
+        : Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1]);
     }
   }
+
   const blocks: Array<{ a: number; b: number; size: number }> = [];
   let i = 0, j = 0;
   while (i < n && j < m) {
@@ -97,163 +125,217 @@ function lcsBlocks(a: string[], b: string[]): Array<{ a: number; b: number; size
       let size = 0;
       while (i < n && j < m && a[i] === b[j]) { i++; j++; size++; }
       blocks.push({ a: i - size, b: j - size, size });
-    } else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++;
-    else j++;
+    } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
   }
   return blocks;
 }
 
+/** Assign ASR times to script tokens, interpolating unmatched words. */
 function mapAsrToScript(tokens: string[], asr: Array<[string, number, number]>): Array<[number, number]> {
   const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}_]/gu, '');
   const a = tokens.map(norm);
   const b = asr.map((w) => norm(w[0]));
-  const blocks = lcsBlocks(a, b);
+
   const times: Array<[number, number] | null> = new Array(tokens.length).fill(null);
-  for (const blk of blocks) {
-    for (let k = 0; k < blk.size; k++) times[blk.a + k] = [asr[blk.b + k][1], asr[blk.b + k][2]];
+  for (const block of lcsBlocks(a, b)) {
+    for (let k = 0; k < block.size; k++) {
+      times[block.a + k] = [asr[block.b + k][1], asr[block.b + k][2]];
+    }
   }
-  // interpolasi kata yang tidak cocok
+
+  // Interpolate between matched anchors.
   const known: number[] = [];
   for (let i = 0; i < times.length; i++) if (times[i]) known.push(i);
+
   for (let i = 0; i < times.length; i++) {
     if (times[i]) continue;
+
     let prev: number | null = null;
     for (const k of known) if (k < i) prev = k;
-    let nxt: number | null = null;
-    for (const k of known) if (k > i && (nxt === null || k < nxt)) nxt = k;
-    const s = prev !== null ? (times[prev] as [number, number])[1] : 0.0;
-    const e = nxt !== null ? (times[nxt] as [number, number])[0] : s + 0.4;
-    const span = prev !== null && nxt !== null ? nxt - prev : 2;
-    const off = i - (prev !== null ? prev : i - 1);
-    const st = s + ((e - s) * (off - 1)) / Math.max(1, span - 1);
-    times[i] = [st, st + Math.max(0.12, (e - s) / Math.max(1, span - 1))];
+    let next: number | null = null;
+    for (const k of known) if (k > i && (next === null || k < next)) next = k;
+
+    const start = prev !== null ? (times[prev] as [number, number])[1] : 0.0;
+    const end = next !== null ? (times[next] as [number, number])[0] : start + 0.4;
+    const span = prev !== null && next !== null ? next - prev : 2;
+    const offset = i - (prev !== null ? prev : i - 1);
+    const st = start + ((end - start) * (offset - 1)) / Math.max(1, span - 1);
+    times[i] = [st, st + Math.max(0.12, (end - start) / Math.max(1, span - 1))];
   }
   return times as Array<[number, number]>;
 }
 
-function percentile(arr: ArrayLike<number>, q: number): number {
-  const s = Array.from(arr as ArrayLike<number>).sort((x, y) => x - y);
-  if (!s.length) return 0;
-  const pos = (q / 100) * (s.length - 1);
+// ---------------------------------------------------------------------------
+// Method 2: energy / pause analysis
+// ---------------------------------------------------------------------------
+
+function percentile(values: ArrayLike<number>, q: number): number {
+  const sorted = Array.from(values as ArrayLike<number>).sort((x, y) => x - y);
+  if (!sorted.length) return 0;
+  const pos = (q / 100) * (sorted.length - 1);
   const lo = Math.floor(pos);
   const frac = pos - lo;
-  return lo + 1 < s.length ? s[lo] + frac * (s[lo + 1] - s[lo]) : s[lo];
+  return lo + 1 < sorted.length ? sorted[lo] + frac * (sorted[lo + 1] - sorted[lo]) : sorted[lo];
 }
 
 function energyAlign(tokens: string[], pcm: Float32Array): { times: Array<[number, number] | null>; meta: any } {
-  const hop = Math.floor(SR * 0.01);
+  const hop = Math.floor(SR * HOP_SECONDS);
   const n = Math.floor(pcm.length / hop);
   if (!n) throw new Error('Audio tampak hening.');
+
+  // 10 ms RMS in dB.
   const db = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     let sum = 0;
     for (let k = 0; k < hop; k++) { const v = pcm[i * hop + k]; sum += v * v; }
     db[i] = 20 * Math.log10(Math.sqrt(sum / hop + 1e-12));
   }
-  const floor = percentile(db, 10), peak = percentile(db, 95);
-  const thr = floor + (peak - floor) * 0.28;
-  const v = new Uint8Array(n);
-  for (let i = 0; i < n; i++) v[i] = db[i] > thr ? 1 : 0;
-  // haluskan: tutup celah < 80ms
-  let i = 0;
-  while (i < n) {
-    if (!v[i]) {
-      let j = i;
-      while (j < n && !v[j]) j++;
-      if (j - i < 8 && i > 0 && j < n) for (let k = i; k < j; k++) v[k] = 1;
-      i = j;
-    } else i++;
+
+  // Adaptive threshold between the noise floor and speech peaks.
+  const floor = percentile(db, 10);
+  const peak = percentile(db, 95);
+  const threshold = floor + (peak - floor) * 0.28;
+
+  const voiced = new Uint8Array(n);
+  for (let i = 0; i < n; i++) voiced[i] = db[i] > threshold ? 1 : 0;
+
+  // Close gaps shorter than 80 ms (breaths inside a word).
+  for (let i = 0; i < n;) {
+    if (voiced[i]) { i++; continue; }
+    let j = i;
+    while (j < n && !voiced[j]) j++;
+    if (j - i < 8 && i > 0 && j < n) voiced.fill(1, i, j);
+    i = j;
   }
-  const idx: number[] = [];
-  for (i = 0; i < n; i++) if (v[i]) idx.push(i);
-  if (!idx.length) throw new Error('Audio tampak hening.');
-  const s0 = idx[0], s1 = idx[idx.length - 1] + 1;
-  // jeda (hening) di dalam rentang bicara
+
+  const speechIdx: number[] = [];
+  for (let i = 0; i < n; i++) if (voiced[i]) speechIdx.push(i);
+  if (!speechIdx.length) throw new Error('Audio tampak hening.');
+
+  const first = speechIdx[0];
+  const last = speechIdx[speechIdx.length - 1] + 1;
+
+  // Internal pauses.
   const pauses: Array<[number, number]> = [];
-  i = s0;
-  while (i < s1) {
-    if (!v[i]) {
-      let j = i;
-      while (j < s1 && !v[j]) j++;
-      pauses.push([i, j]);
-      i = j;
-    } else i++;
+  for (let i = first; i < last;) {
+    if (voiced[i]) { i++; continue; }
+    let j = i;
+    while (j < last && !voiced[j]) j++;
+    pauses.push([i, j]);
+    i = j;
   }
-  // kalimat dari naskah
-  const sentBreaks: number[] = [];
+
+  // Sentence and clause boundaries from punctuation.
+  const sentenceBreaks: number[] = [];
   const softBreaks: number[] = [];
   for (let k = 0; k < tokens.length - 1; k++) {
-    if (/[.!?…]['")]*$/.test(tokens[k])) sentBreaks.push(k);
+    if (/[.!?…]['")]*$/.test(tokens[k])) sentenceBreaks.push(k);
     if (/[,;:]['")]*$/.test(tokens[k])) softBreaks.push(k);
   }
+
   const speechAll: number[] = [];
-  for (i = s0; i < s1; i++) if (v[i]) speechAll.push(i);
-  const softSet = new Set(softBreaks), sentSet = new Set(sentBreaks);
-  const weights = tokens.map((tk, k) => syllables(tk) + (softSet.has(k) ? 1.0 : 0) + (sentSet.has(k) ? 1.6 : 0));
-  const wsum = weights.reduce((x, y) => x + y, 0) || 1;
-  const cumAll: number[] = [0];
+  for (let i = first; i < last; i++) if (voiced[i]) speechAll.push(i);
+
+  const softSet = new Set(softBreaks);
+  const sentenceSet = new Set(sentenceBreaks);
+  // Punctuation adds weight: a sentence end implies a bigger pause.
+  const weights = tokens.map((tk, k) =>
+    syllables(tk) + (softSet.has(k) ? 1.0 : 0) + (sentenceSet.has(k) ? 1.6 : 0));
+  const weightSum = weights.reduce((x, y) => x + y, 0) || 1;
+
+  const cumulative: number[] = [0];
   {
     let acc = 0;
-    for (const w of weights) { acc += w; cumAll.push(acc / wsum); }
+    for (const w of weights) { acc += w; cumulative.push(acc / weightSum); }
   }
-  const frameAt = (frac: number, speech: number[]) => speech[Math.min(speech.length - 1, Math.floor(frac * (speech.length - 1)))];
 
-  // 1) estimasi proporsional global; 2) snap batas kalimat ke jeda terdekat (bila dekat dengan perkiraan)
-  const anchors: Array<[number, number]> = [[0, s0]];
+  /** Fraction of total weight → a real speech frame index. */
+  const frameAt = (frac: number, speech: number[]) =>
+    speech[Math.min(speech.length - 1, Math.floor(frac * (speech.length - 1)))];
+
+  // Anchors: start, each sentence boundary (snapped to a nearby pause), end.
+  const anchors: Array<[number, number]> = [[0, first]];
   let snapped = 0;
-  for (const k of sentBreaks) {
-    const te = frameAt(cumAll[k + 1], speechAll);
+
+  for (const k of sentenceBreaks) {
+    const expected = frameAt(cumulative[k + 1], speechAll);
+
     let best: [number, number] | null = null;
     for (const [p0, p1] of pauses) {
-      if (p1 - p0 < 12) continue; // < 120 ms bukan jeda kalimat
-      const c = (p0 + p1) / 2;
-      if (Math.abs(c - te) <= 120 && (!best || Math.abs(c - te) < Math.abs((best[0] + best[1]) / 2 - te))) best = [p0, p1];
+      if (p1 - p0 < 12) continue; // < 120 ms is not a sentence pause
+      const center = (p0 + p1) / 2;
+      if (Math.abs(center - expected) > 120) continue;
+      if (!best || Math.abs(center - expected) < Math.abs((best[0] + best[1]) / 2 - expected)) best = [p0, p1];
     }
-    if (best && best[1] > anchors[anchors.length - 1][1]) { anchors.push([k + 1, best[1]]); snapped++; }
-    else anchors.push([k + 1, te]);
+
+    if (best && best[1] > anchors[anchors.length - 1][1]) {
+      anchors.push([k + 1, best[1]]);
+      snapped++;
+    } else {
+      anchors.push([k + 1, expected]);
+    }
   }
-  anchors.push([tokens.length, s1]);
+  anchors.push([tokens.length, last]);
+
+  // Distribute each sentence across its speech frames by weight.
   const times: Array<[number, number] | null> = new Array(tokens.length).fill(null);
   for (let ai = 0; ai + 1 < anchors.length; ai++) {
-    const [ka, fa] = anchors[ai];
-    const [kb, fb] = anchors[ai + 1];
-    if (kb <= ka) continue;
+    const [tokenA, frameA] = anchors[ai];
+    const [tokenB, frameB] = anchors[ai + 1];
+    if (tokenB <= tokenA) continue;
+
     let speech: number[] = [];
-    for (i = fa; i < fb; i++) if (v[i]) speech.push(i);
-    if (speech.length < 2) { speech = []; for (i = fa; i < Math.max(fb, fa + 2); i++) speech.push(i); }
-    const w = weights.slice(ka, kb);
-    const w2 = w.reduce((x, y) => x + y, 0) || 1;
+    for (let i = frameA; i < frameB; i++) if (voiced[i]) speech.push(i);
+    if (speech.length < 2) {
+      speech = [];
+      for (let i = frameA; i < Math.max(frameB, frameA + 2); i++) speech.push(i);
+    }
+
+    const w = weights.slice(tokenA, tokenB);
+    const wSum = w.reduce((x, y) => x + y, 0) || 1;
     const cum: number[] = [0];
     {
       let acc = 0;
-      for (const x of w) { acc += x; cum.push(acc / w2); }
+      for (const x of w) { acc += x; cum.push(acc / wSum); }
     }
+
     for (let j = 0; j < w.length; j++) {
-      const k = ka + j;
       const i0 = frameAt(cum[j], speech);
       const i1 = Math.max(i0 + 8, frameAt(cum[j + 1], speech));
-      times[k] = [i0 * 0.01, i1 * 0.01];
+      times[tokenA + j] = [i0 * HOP_SECONDS, i1 * HOP_SECONDS];
     }
   }
-  return { times, meta: { pauses: pauses.length, sentenceBreaks: sentBreaks.length, snappedToPauses: snapped } };
+
+  return {
+    times,
+    meta: { pauses: pauses.length, sentenceBreaks: sentenceBreaks.length, snappedToPauses: snapped },
+  };
 }
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
 
 interface Opts { _: string[]; [k: string]: any }
 
 function parseOpts(argv: string[]): Opts | null {
   const specs: Record<string, 'string' | 'flag'> = { audio: 'string', script: 'string', 'no-asr': 'flag' };
   const out: Opts = { _: [] };
+
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a.startsWith('--')) {
-      const name = a.slice(2);
-      const type = specs[name];
-      if (type === undefined) { eprint(`opsi tidak dikenal: ${a}`); return null; }
-      if (type === 'flag') { out[name] = true; continue; }
-      const v = argv[++i];
-      if (v === undefined) { eprint(`opsi butuh nilai: ${a}`); return null; }
-      out[name] = v;
-    } else out._.push(a);
+    const arg = argv[i];
+    if (!arg.startsWith('--')) { out._.push(arg); continue; }
+    const name = arg.slice(2);
+    const type = specs[name];
+    if (type === undefined) { eprint(`unknown option: ${arg}`); return null; }
+    if (type === 'flag') { out[name] = true; continue; }
+    const value = argv[++i];
+    if (value === undefined) { eprint(`option needs a value: ${arg}`); return null; }
+    out[name] = value;
   }
   return out;
 }
@@ -261,48 +343,60 @@ function parseOpts(argv: string[]): Opts | null {
 export async function main(argv: string[]): Promise<number> {
   const a = parseOpts(argv);
   if (!a) return 1;
+
   const projectArg = a._[0];
-  if (!projectArg) { eprint('pakai: audio_align.ts <project> --audio audio/narasi.mp3 --script naskah.txt'); return 1; }
-  if (!a.audio || !a.script) { eprint('butuh --audio <file> dan --script <file.txt>'); return 1; }
+  if (!projectArg) { eprint('usage: audio_align.ts <project> --audio audio/narration.mp3 --script script.txt'); return 1; }
+  if (!a.audio || !a.script) { eprint('--audio <file> and --script <file.txt> are required'); return 1; }
+
   const project = path.resolve(projectArg);
   const audio = path.isAbsolute(a.audio) ? a.audio : path.join(project, a.audio);
+
   let tokens: string[];
   try { tokens = tokenize(fs.readFileSync(a.script, 'utf8')); }
-  catch (e) { eprint(`naskah tidak terbaca: ${a.script}`); return 1; }
+  catch { eprint(`script not readable: ${a.script}`); return 1; }
 
   let method: string | null = null;
   let meta: any = {};
   let times: Array<[number, number] | null> | null = null;
-  let isAsr = false;
+  let fromAsr = false;
+
+  // 1) ASR-based alignment when the whisper CLI exists.
   if (!a['no-asr']) {
     const asr = tryWhisper(audio);
     if (asr) {
       times = mapAsrToScript(tokens, asr);
       method = 'whisper';
       meta = { confidence: 'tinggi (ASR lokal)' };
-      isAsr = true;
+      fromAsr = true;
     }
   }
+
+  // 2) Energy / pause analysis.
   if (!times) {
     try {
-      const r = energyAlign(tokens, loadPcm(audio));
-      times = r.times;
-      meta = r.meta;
-    } catch (e) { eprint(String((e as Error)?.message ?? e)); return 1; }
+      const result = energyAlign(tokens, loadPcm(audio));
+      times = result.times;
+      meta = result.meta;
+    } catch (e) {
+      eprint(String((e as Error)?.message ?? e));
+      return 1;
+    }
     method = 'energy-pauses';
     meta.confidence = 'perkiraan — umumnya meleset ±0.25s (median), kadang hingga ~1–1.5s; batas kalimat di-snap ke jeda';
   }
 
-  const words: Word[] = tokens.map((t, i) => {
+  const words: Word[] = tokens.map((text, i) => {
     const tt = times![i] ?? [0, 0.4];
-    const s = tt[0];
-    const e = Math.max(tt[1], s + 0.08);
-    return { i, text: t, start: round3(s), end: round3(e), estimated: !isAsr };
+    const start = tt[0];
+    const end = Math.max(tt[1], start + 0.08);
+    return { i, text, start: round3(start), end: round3(end), estimated: !fromAsr };
   });
+
   saveJson(path.join(project, 'words.json'), words);
   saveJson(path.join(project, 'align_meta.json'), { method, ...meta });
   saveJson(path.join(project, 'sentences.json'), sentences(words));
-  console.log(`OK ${words.length} kata via ${method}. Keyakinan: ${meta.confidence}`);
+
+  console.log(`OK ${words.length} words via ${method}. Confidence: ${meta.confidence}`);
   return 0;
 }
 

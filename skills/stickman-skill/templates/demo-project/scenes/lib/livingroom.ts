@@ -1,4 +1,4 @@
-// Lingkungan bersama: ruang tamu keluarga (dipakai beberapa adegan agar konsisten).
+// Shared environment: family living room (reused across scenes for consistency).
 export function livingRoom(S, { night = false } = {}) {
   const { W, props } = S;
   const r = props.room(W, { w: 9, d: 8, h: 3.2, wall: night ? '#c9cce6' : '#f4ecd8', floor: night ? '#b8b4c8' : '#ead9b8', rug: '#b8865a' });

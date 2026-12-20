@@ -15,14 +15,14 @@ export async function vendorBabylon(): Promise<boolean> {
   const out = path.join(ENGINE, 'vendor', 'babylon.module.js');
   const entry = path.join(SKILL_ROOT, 'node_modules', '@babylonjs', 'core', 'index.js');
   if (!fs.existsSync(entry)) {
-    eprint('[vendor] @babylonjs/core belum terpasang → jalankan: pnpm install');
+    eprint('[vendor] @babylonjs/core is not installed → run: pnpm install');
     return false;
   }
   let esbuild: typeof import('esbuild');
   try {
     esbuild = await import('esbuild');
   } catch {
-    eprint('[vendor] esbuild belum terpasang → jalankan: pnpm install');
+    eprint('[vendor] esbuild is not installed → run: pnpm install');
     return false;
   }
   fs.mkdirSync(path.dirname(out), { recursive: true });
