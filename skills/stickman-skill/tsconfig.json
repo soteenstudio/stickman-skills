@@ -14,5 +14,5 @@
     "types": ["node"],
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["engine/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "templates/**/*.ts"]
+  "include": ["src/**/*.ts", "pipeline/**/*.ts", "specs/**/*.ts", "templates/**/*.ts"]
 }

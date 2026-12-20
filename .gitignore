@@ -1,12 +1,12 @@
 dist/
 node_modules/
-skills/stickman-skill/engine/vendor/babylon*.js
-skills/stickman-skill/engine/vendor/BABYLON_LICENSE.txt
+skills/stickman-skill/src/vendor/babylon*.js
+skills/stickman-skill/src/vendor/BABYLON_LICENSE.txt
 stickman_projects/
 selftest-output/
 skills/stickman-skill/.blender_probe.json
 # frame/video referensi user tidak pernah di-commit (hanya catatan analisis teks)
-skills/stickman-skill/visual-references/frames/
-skills/stickman-skill/visual-references/**/*.mp4
-skills/stickman-skill/visual-references/**/*.jpg
-skills/stickman-skill/visual-references/**/*.png
+skills/stickman-skill/reference-notes/frames/
+skills/stickman-skill/reference-notes/**/*.mp4
+skills/stickman-skill/reference-notes/**/*.jpg
+skills/stickman-skill/reference-notes/**/*.png

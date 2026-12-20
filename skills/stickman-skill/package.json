@@ -10,12 +10,12 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "sa": "node scripts/sa.ts",
-    "check": "node scripts/sa.ts check --test",
-    "selftest": "node scripts/sa.ts selftest",
-    "vendor": "node scripts/vendor.ts",
+    "sa": "node pipeline/sa.ts",
+    "check": "node pipeline/sa.ts check --test",
+    "selftest": "node pipeline/sa.ts selftest",
+    "vendor": "node pipeline/bundle.ts",
     "typecheck": "tsc --noEmit",
-    "postinstall": "node scripts/vendor.ts"
+    "postinstall": "node pipeline/bundle.ts"
   },
   "dependencies": {
     "playwright": "^1.49.0"

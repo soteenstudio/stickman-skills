@@ -36,13 +36,13 @@ jobs:
       - name: Chromium (installer resmi Playwright)
         working-directory: skills/stickman-skill
         run: pnpm exec playwright install --with-deps chromium
-      - name: Vendor Babylon.js → engine/vendor
+      - name: Vendor Babylon.js → src/vendor
         working-directory: skills/stickman-skill
-        run: node scripts/vendor.ts
+        run: node pipeline/bundle.ts
       - name: Self-test (2D, Lite3D, Babylon.js, audio, MP4)
-        run: node skills/stickman-skill/scripts/sa.ts selftest --babylon --keep selftest-output
+        run: node skills/stickman-skill/pipeline/sa.ts selftest --babylon --keep selftest-output
       - name: Build paket .skill (+ .zip cadangan) untuk Claude.ai
-        run: node build_skill_zip.ts --require-babylon
+        run: node package_skill.ts --require-babylon
       - uses: actions/upload-artifact@v4
         with:
           name: stickman-skill-skill-${{ matrix.node-version }}

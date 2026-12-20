@@ -8,21 +8,21 @@ All user interaction uses English. Technical commands use Node.js TypeScript nat
 `SKILL_DIR` = folder containing this SKILL.md file. All commands use a single entry point:
 
 ```bash
-node "$SKILL_DIR/scripts/sa.ts" <command> ...      # Node ≥ 22.18 runs .ts scripts natively
+node "$SKILL_DIR/pipeline/sa.ts" <command> ...      # Node ≥ 22.18 runs .ts scripts natively
 ```
 
 **Prerequisites:** **Node.js ≥ 22.18** + pnpm (dependencies & Babylon.js vendor), Chromium Playwright
 (`pnpm exec playwright install chromium`), FFmpeg; optional Blender ≥ 4.2.
 
 **OpenCode Compatibility:** This skill is fully OpenCode-compatible. All scripts run as native TypeScript
-via `node scripts/sa.ts` — no Python, no venv, no pip requirements. OpenCode can invoke any command:
-`node "$SKILL_DIR/scripts/sa.ts" <command> ...`. The skill folder structure follows the pattern:
+via `node pipeline/sa.ts` — no Python, no venv, no pip requirements. OpenCode can invoke any command:
+`node "$SKILL_DIR/pipeline/sa.ts" <command> ...`. The skill folder structure follows the pattern:
 `skills/stickman-skill/` at the repo root, with `package.json`, `pnpm-workspace.yaml`, and `tsconfig.json`
 configured for pnpm 12+ (`allowBuilds: esbuild: true, playwright: true, playwright-core: true`).
 
 - `npx tsc --noEmit` passes for all non-test source files
-- `scripts/vendor.ts` bundles `@babylonjs/core` → `engine/vendor/babylon.module.js` on `pnpm install` (postinstall)
-- CLI dispatcher `scripts/sa.ts` has 21+ commands with `--babylon` / `--three` alias flags
+- `pipeline/bundle.ts` bundles `@babylonjs/core` → `src/vendor/babylon.module.js` on `pnpm install` (postinstall)
+- CLI dispatcher `pipeline/sa.ts` has 21+ commands with `--babylon` / `--three` alias flags
 - Engine backends share identical scene API — switching between Blender/Eevee, Babylon.js, Lite3D requires
   no scene rewrites
 
@@ -30,12 +30,12 @@ Supporting documents (read as needed, not all at once):
 
 | File | Content | When to Read |
 |---|---|---|
-| `docs/SCENE_API.md` | Full scene API (world, camera, character, props, 2D) | **Required** before writing first scene |
-| `visual-rules/style-rules.md` | Visual rules, camera, captions, transitions (from references) | **Required** before conceptualizing scenes |
-| `visual-rules/script-rules.md` | Script rules: hooks, flow, language style | When writing script |
-| `docs/WORKFLOW.md` | Each step, revisions, troubleshooting | When problems / revisions arise |
-| `docs/TECHNICAL.md` | Engine architecture, renderer, file formats | When modifying / extending engine |
-| `visual-references/` | User's video reference analysis notes | When determining style |
+| `manual/api.md` | Full scene API (world, camera, character, props, 2D) | **Required** before writing first scene |
+| `art-direction/style.md` | Visual rules, camera, captions, transitions (from references) | **Required** before conceptualizing scenes |
+| `art-direction/writing.md` | Script rules: hooks, flow, language style | When writing script |
+| `manual/workflow.md` | Each step, revisions, troubleshooting | When problems / revisions arise |
+| `manual/architecture.md` | Engine architecture, renderer, file formats | When modifying / extending engine |
+| `reference-notes/` | User's video reference analysis notes | When determining style |
 
 ---
 
@@ -75,9 +75,9 @@ If files were uploaded together with the skill call, no need to ask user to re-u
 - Answer "nothing" (without topic) → **IMMEDIATELY give five topic recommendations** in the same response. **DO NOT** ask again "do you have a topic?" — at the end of the list just one sentence: choose its number or send your own topic.
 - Answer contains topic → **IMMEDIATELY write the script** (raw topic rewritten into story form).
 
-**Topic recommendation rules:** **Every idea MUST be in the form of a stickman character story** ("A man…"), opened with an intriguing hook and closed with a plot twist — not a question / advice for viewers ("Why You…"). Can be a unique fact wrapped in story form (round airplane window, train track gap), character journey (man who always delays work until…), or extreme event with twist. Format, prohibitions & layout: `visual-rules/script-rules.md` *Topic Recommendations* section. Display recommendations as **plain text** in the response (numbered list: title, Hook, Twist) — **do not** insert into Writing Block / code block. Wait for user to choose a number or send their own topic, then immediately write the script.
+**Topic recommendation rules:** **Every idea MUST be in the form of a stickman character story** ("A man…"), opened with an intriguing hook and closed with a plot twist — not a question / advice for viewers ("Why You…"). Can be a unique fact wrapped in story form (round airplane window, train track gap), character journey (man who always delays work until…), or extreme event with twist. Format, prohibitions & layout: `art-direction/writing.md` *Topic Recommendations* section. Display recommendations as **plain text** in the response (numbered list: title, Hook, Twist) — **do not** insert into Writing Block / code block. Wait for user to choose a number or send their own topic, then immediately write the script.
 
-After topic is determined, create narration script matching stickman animation characteristics (follow `visual-rules/script-rules.md`).
+After topic is determined, create narration script matching stickman animation characteristics (follow `art-direction/writing.md`).
 
 If user does not specify duration, use approximately 30–60 seconds.
 
@@ -98,7 +98,7 @@ After required materials are available, **immediately proceed to video creation 
 ## 2. Environment & Dependencies Check (step 1 every session)
 
 ```bash
-node "$SKILL_DIR/scripts/sa.ts" check --test
+node "$SKILL_DIR/pipeline/sa.ts" check --test
 ```
 
 Output tells environment (`surface`), proven-running mode (`verified`), and recommendation (`recommended`, `backend3d`).
@@ -169,7 +169,7 @@ Set in `storyboard.json`: `"backend3d": "blender"` (Blender Eevee), `"babylon"` 
 
 ### Blender Mode (semi-realistic) — PBR environment with beveled edges, 3D grass, ambient occlusion, soft shadows,
 bloom, depth of field & haze; stickman characters remain rigorously 2D planar (camera-facing card). Details in
-`docs/SCENE_API.md` *Blender* section: hint material `mat:'wood'|'metal'|'glass'|'grass'|'stone'|'fabric'|…`, `glow`,
+`manual/api.md` *Blender* section: hint material `mat:'wood'|'metal'|'glass'|'grass'|'stone'|'fabric'|…`, `glow`,
 and `meta.blender` / `storyboard.blender` options (`quality: draft|normal|high`, `dof`, `bloom`, `grass`, `sun`, …).
 
 Use `"blender": {"quality": "draft"}` for fast iteration, `normal` for final output.
@@ -188,7 +188,7 @@ If dependencies are missing:
 - **Claude Code / user computer:** explain what's missing, **ask user consent first**, then install **only from official sources**:
   - Node dependencies → official npm registry: `pnpm install` in `$SKILL_DIR`.
   - Chromium for Playwright → official Playwright installer: `pnpm exec playwright install chromium`.
-  - Babylon.js → included via `pnpm install` (official `@babylonjs/core` bundle → `engine/vendor/babylon.module.js`).
+  - Babylon.js → included via `pnpm install` (official `@babylonjs/core` bundle → `src/vendor/babylon.module.js`).
   - FFmpeg → https://ffmpeg.org/download.html (Windows: ffmpeg.org-linked build, e.g. `winget install --id Gyan.FFmpeg -e`; macOS: `brew install ffmpeg`; Linux: distro package manager).
   - Node.js ≥ 22.18 + pnpm → https://nodejs.org (or `winget install OpenJS.NodeJS.LTS` / `brew install node`), pnpm: `npm install -g pnpm` or `corepack enable`.
   - Blender → https://www.blender.org/download/ (or `winget install --id BlenderFoundation.Blender -e` / `brew install --cask blender` / `snap install blender --classic`).
@@ -205,13 +205,13 @@ Follow this sequence. Create a task list so progress is visible.
 2. **Analyze materials** — listen to audio duration (ffprobe), read transcript / script, watch references (extract frames with ffmpeg then view), note user instructions. Understand the *meaning* of each sentence & overall story context, not word-by-word translation into objects.
 3. **Construct narrative timeline**:
    ```bash
-   node "$SKILL_DIR/scripts/sa.ts" new <name> --audio narration.mp3 --transcript transcript.json --root <working-dir>/stickman_projects
+   node "$SKILL_DIR/pipeline/sa.ts" new <name> --audio narration.mp3 --transcript transcript.json --root <working-dir>/stickman_projects
    # without transcript:  ... --script script.txt   (using sa.ts align)
-   node "$SKILL_DIR/scripts/sa.ts" show <project>        # word index + time table
+   node "$SKILL_DIR/pipeline/sa.ts" show <project>        # word index + time table
    ```
-4. **Concept & scene division** — write in `NOTES.md`: hook, flow, used environment, characters, key visual moment per sentence. Fill `storyboard.json`: one entry per scene with `startWord` (word index) or `startAt` (phrase). Follow `visual-rules/style-rules.md` (scenes ±2–6 min, change location = transition, same location = camera angle change).
+4. **Concept & scene division** — write in `NOTES.md`: hook, flow, used environment, characters, key visual moment per sentence. Fill `storyboard.json`: one entry per scene with `startWord` (word index) or `startAt` (phrase). Follow `art-direction/style.md` (scenes ±2–6 min, change location = transition, same location = camera angle change).
 5. **Prepare characters, objects, environment** — use prefab (`S.props`) or create new objects with primitives. Environment used in multiple scenes → place in `scenes/lib/*.ts` and import from scene (example: `templates/project/scenes/lib/livingroom.ts`).
-6. **Animation code per scene** — `scenes/sXX.ts` (see `docs/SCENE_API.md` + `templates/project/scenes/`). **Build environment first, then camera movement.**
+6. **Animation code per scene** — `scenes/sXX.ts` (see `manual/api.md` + `templates/project/scenes/`). **Build environment first, then camera movement.**
 
    **Rules for correct layer ordering** (engine orders images from GEOMETRY — arrange objects as in real life):
    - All objects = solid 3D shapes at actual positions (`W.box/cylinder/sphere/extrude`, prefab). **Do not fake front-back with `layer`, `depthBias`, or object creation order** — image order is calculated automatically from position.
@@ -229,13 +229,13 @@ Follow this sequence. Create a task list so progress is visible.
 7. **Set timeline, character movement, objects, camera** — sync with `S.at('word')` / `S.span('phrase')` so actions fall exactly on spoken word.
 8. **Render** — first check with a still frame, then render:
    ```bash
-   node "$SKILL_DIR/scripts/sa.ts" build <project>
-   node "$SKILL_DIR/scripts/sa.ts" stills <project> 0.5,2.1,4.0 --res 720p   # view with Read tool
-   node "$SKILL_DIR/scripts/sa.ts" stills <project> 3.0 --overview            # 3D top-down layout debug
-   node "$SKILL_DIR/scripts/sa.ts" make <project> --name <title>               # render + merge + audio + QC
+   node "$SKILL_DIR/pipeline/sa.ts" build <project>
+   node "$SKILL_DIR/pipeline/sa.ts" stills <project> 0.5,2.1,4.0 --res 720p   # view with Read tool
+   node "$SKILL_DIR/pipeline/sa.ts" stills <project> 3.0 --overview            # 3D top-down layout debug
+   node "$SKILL_DIR/pipeline/sa.ts" make <project> --name <title>               # render + merge + audio + QC
    ```
-9–10. **Merge scenes + audio** — automatically done by `make` (`render.ts` → `encode.ts`). Video duration = original audio duration.
-11. **Quality control** — `make` runs `qc.ts`: check resolution, fps, video vs audio duration, audio stream, black frames, frozen screen, then create contact sheet. **Open each contact sheet with Read tool and check:** character clipped / penetrating objects, camera penetrating wall, caption covered, visual mismatched narration, scene too static.
+9–10. **Merge scenes + audio** — automatically done by `make` (`raster.ts` → `mux.ts`). Video duration = original audio duration.
+11. **Quality control** — `make` runs `inspect.ts`: check resolution, fps, video vs audio duration, audio stream, black frames, frozen screen, then create contact sheet. **Open each contact sheet with Read tool and check:** character clipped / penetrating objects, camera penetrating wall, caption covered, visual mismatched narration, scene too static.
 12. **Fix** problematic scene → `sa.ts make <project> --scenes s03` (only that scene re-rendered).
 13. **Export & send MP4** — file at `<project>/exports/<title>_vN.mp4` (name never overwritten; revisions become _v2, _v3, …). Send to user with available file transfer tool.
 
@@ -248,7 +248,7 @@ in background for long videos. For fast iteration use `--res 720p`.
 **Environment with per-command time limit (Claude.ai: ±300 sec, 1 core) — DO NOT wrap with `timeout`**
 (process killed forcibly ruins the slice being rendered). Use built-in time budget:
 ```bash
-node "$SKILL_DIR/scripts/sa.ts" make <project> --name <title> --budget 270
+node "$SKILL_DIR/pipeline/sa.ts" make <project> --name <title> --budget 270
 ```
 Render stops RAPI before 270 sec, progress saved per 1-min slice (30 frame), exits with code 3 and message `NOT DONE`. Re-run the same command (do not change scenes) until `OK export` appears — without asking user between iterations. Communicate estimated remaining time from saved frame count.
 
@@ -269,8 +269,8 @@ Rendered content that was stopped can be continued by running the same command (
 ## 5. Mandatory Principles
 
 - **No AI image/video generator.** All visuals = code (Canvas / Babylon.js / Lite3D / Blender Python + Eevee).
-- User video / frame references analyzed only locally; nothing saved to repo except text notes (`visual-references/*.md`), **never frames / video**.
-- Visuals determined by user's references & visual rules. If user provides new references/rules, save brief notes in `visual-references/` and follow them; user rules override defaults.
+- User video / frame references analyzed only locally; nothing saved to repo except text notes (`reference-notes/*.md`), **never frames / video**.
+- Visuals determined by user's references & visual rules. If user provides new references/rules, save brief notes in `reference-notes/` and follow them; user rules override defaults.
 - Animation must be deterministic (function of time `t`); use `S.rand`, not `Math.random`.
 - Camera must not be completely still; still pause only very briefly (`cam.hold`), smooth handheld always active.
 - **Do not copy implementation from other skills.**

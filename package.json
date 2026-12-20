@@ -9,10 +9,10 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "install-skill": "node install.ts",
-    "build": "node build_skill_zip.ts",
-    "check": "node skills/stickman-skill/scripts/sa.ts check --test",
-    "selftest": "node skills/stickman-skill/scripts/sa.ts selftest",
+    "setup-skill": "node setup.ts",
+    "build": "node package_skill.ts",
+    "check": "node skills/stickman-skill/pipeline/sa.ts check --test",
+    "selftest": "node skills/stickman-skill/pipeline/sa.ts selftest",
     "typecheck": "pnpm --filter stickman-skill typecheck"
   },
   "dependencies": {
