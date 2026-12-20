@@ -4,7 +4,7 @@ This repository contains the **Stickman Skill** — a code-driven stickman anima
 
 ## For AI / Claude Users
 
-- **When user requests skill installation:** Follow **[INSTALL_FOR_AI.md](INSTALL_FOR_AI.md)**. It covers user consent, official-only sources, and the complete installation flow.
+- **When user requests skill installation:** Follow **[installation steps](INSTALL.md)**. It covers user consent, official-only sources, and the complete installation flow.
 
 - **After making engine changes:** Run the technical self-test to verify nothing is broken:
 

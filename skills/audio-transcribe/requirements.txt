@@ -1,0 +1,8 @@
+# Audio transcription dependencies
+faster-whisper >= 1.2.0
+torch >= 2.0.0
+numpy >= 1.24.0
+scipy >= 1.10.0
+ffmpeg-python >= 1.4.0
+silero-vad >= 0.1.9
+soundfile >= 0.12.0  # untuk menulis file WAV dalam test
