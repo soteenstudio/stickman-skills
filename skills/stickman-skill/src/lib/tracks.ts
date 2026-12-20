@@ -14,7 +14,7 @@ function blend(a, b, t, angleKeys) {
     return a.map((v, i) => lerp(v, b?.[i] ?? v, t));
   }
   if (a && typeof a === 'object') {
-    const out = {};
+    const out: any = {};
     for (const k of new Set([...Object.keys(a), ...Object.keys(b || {})])) {
       const va = a[k] ?? b[k];
       const vb = b?.[k] ?? a[k];
@@ -37,7 +37,7 @@ function blend(a, b, t, angleKeys) {
  * `hold: true` freezes the value until the next keyframe (a hard cut).
  * `opts.angleKeys` lists object keys that must interpolate as angles.
  */
-export function track(keys, opts = {}) {
+export function track(keys, opts: any = {}) {
   const sorted = [...keys].sort((a, b) => a.t - b.t);
   const angleKeys = opts.angleKeys ? new Set(opts.angleKeys) : null;
 

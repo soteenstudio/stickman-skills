@@ -32,7 +32,7 @@ import { drawCaptions } from './text/overlay.js';
 const query = new URLSearchParams(location.search);
 const PROJECT = (query.get('project') || '/project/').replace(/\/?$/, '/');
 
-const state = {
+const state: any = {
   scenes: [],
   cfg: null,
   captions: null,
@@ -64,7 +64,7 @@ async function getBabylonBackend() {
 }
 
 /** Scene-level helpers exposed to scene files as `S`. */
-function makeContext(scene, cfg, W, H) {
+function makeContext(scene, cfg, W, H): any {
   const t0 = scene.start, t1 = scene.end;
   const words = state.words
     .filter((w) => w.end > t0 - 0.05 && w.start < t1 + 0.05)
@@ -113,7 +113,7 @@ function makeContext(scene, cfg, W, H) {
   };
 }
 
-async function buildScene(scene, cfg, opts = {}) {
+async function buildScene(scene, cfg, opts: any = {}) {
   const W = cfg.width, H = cfg.height;
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -122,7 +122,7 @@ async function buildScene(scene, cfg, opts = {}) {
   const mod = await import(`${PROJECT}${scene.file}?v=${scene.hash || Date.now()}`);
   const mode = (mod.meta && mod.meta.mode) || scene.mode || '3d';
   const ctx = makeContext(scene, cfg, W, H);
-  const inst = { sc: scene, canvas, mode, meta: mod.meta || {} };
+  const inst: any = { sc: scene, canvas, mode, meta: mod.meta || {} };
 
   if (mode === '3d') {
     const world = createWorld(mod.meta?.world || {});
@@ -347,7 +347,7 @@ function grade(ctx, W, H, g) {
 // Public API (consumed by pipeline/raster.ts via page.evaluate)
 // ---------------------------------------------------------------------------
 
-window.__init = async (opts = {}) => {
+window.__init = async (opts: any = {}) => {
   const cfg = await loadJSON(`${PROJECT}timeline.json`);
   if (opts.width) { cfg.width = opts.width; cfg.height = opts.height; }
   state.cfg = cfg;
@@ -362,7 +362,7 @@ window.__init = async (opts = {}) => {
   try { await font.load(); document.fonts.add(font); }
   catch (e) { console.warn('font load failed', e); }
 
-  const main = document.getElementById('c');
+  const main = document.getElementById('c') as HTMLCanvasElement;
   main.width = cfg.width;
   main.height = cfg.height;
   state.main = main;

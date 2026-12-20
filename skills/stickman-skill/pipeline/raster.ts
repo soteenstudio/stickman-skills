@@ -266,7 +266,7 @@ export async function main(argv: string[]): Promise<number> {
       fs.mkdirSync(stillDir, { recursive: true });
       const times = String(a.stills).split(',').map((s) => s.trim()).filter(Boolean).map(Number);
 
-      if (a.overview) await page.evaluate('() => { window.__overview = {}; }');
+      if (a.overview) await page.evaluate('() => { window.__overview: any = {}; }');
       // Scenes on the Blender backend render their frames first.
       else await ensureForTimes(page, project, tl, times);
 

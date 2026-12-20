@@ -25,7 +25,7 @@ function paint(ctx, fill, lineWidth = 6) {
 }
 
 /** Room backdrop: striped wall, baseboard and floor above a horizon line. */
-export function roomBackdrop(ctx, p = {}) {
+export function roomBackdrop(ctx, p: any = {}) {
   const w = p.w ?? 4000;
   const floorY = p.floorY ?? 0;
   const top = p.top ?? -2400;
@@ -51,7 +51,7 @@ export function roomBackdrop(ctx, p = {}) {
 }
 
 /** Window with sky gradient, cross bars and optional curtains. */
-export function window2d(ctx, x, y, w = 420, h = 380, p = {}) {
+export function window2d(ctx, x, y, w = 420, h = 380, p: any = {}) {
   const sky = ctx.createLinearGradient(0, y, 0, y + h);
   sky.addColorStop(0, p.sky?.[0] || '#7ec4ff');
   sky.addColorStop(1, p.sky?.[1] || '#d6efff');
@@ -74,7 +74,7 @@ export function window2d(ctx, x, y, w = 420, h = 380, p = {}) {
 }
 
 /** Simple door with two panels and a knob. */
-export function door2d(ctx, x, floorY, p = {}) {
+export function door2d(ctx, x, floorY, p: any = {}) {
   const w = p.w ?? 300, h = p.h ?? 640;
   const c = p.color || '#3b6fb6';
   path(ctx, x - w / 2, floorY - h, w, h, 6);
@@ -92,7 +92,7 @@ export function door2d(ctx, x, floorY, p = {}) {
 }
 
 /** Couch with backrest, cushions, armrests and legs. */
-export function couch2d(ctx, x, floorY, p = {}) {
+export function couch2d(ctx, x, floorY, p: any = {}) {
   const w = p.w ?? 700;
   const c = p.color || '#c8323a';
   path(ctx, x - w / 2, floorY - 300, w, 180, 30);
@@ -109,7 +109,7 @@ export function couch2d(ctx, x, floorY, p = {}) {
 }
 
 /** Table: top slab and two legs. */
-export function table2d(ctx, x, floorY, p = {}) {
+export function table2d(ctx, x, floorY, p: any = {}) {
   const w = p.w ?? 420, h = p.h ?? 250;
   const c = p.color || '#a8703f';
   path(ctx, x - w / 2, floorY - h, w, 24, 6);
@@ -121,7 +121,7 @@ export function table2d(ctx, x, floorY, p = {}) {
 }
 
 /** Tree: trunk plus three overlapping canopy blobs. */
-export function tree2d(ctx, x, groundY, p = {}) {
+export function tree2d(ctx, x, groundY, p: any = {}) {
   const s = p.s ?? 1;
   const c = p.color || '#4fae4a';
   path(ctx, x - 22 * s, groundY - 260 * s, 44 * s, 260 * s, 10);
@@ -135,7 +135,7 @@ export function tree2d(ctx, x, groundY, p = {}) {
 }
 
 /** House with roof, door and windows. */
-export function house2d(ctx, x, groundY, p = {}) {
+export function house2d(ctx, x, groundY, p: any = {}) {
   const w = p.w ?? 900, h = p.h ?? 600;
   const c = p.color || '#8ccfd0';
   path(ctx, x - w / 2, groundY - h, w, h, 4);
@@ -154,7 +154,7 @@ export function house2d(ctx, x, groundY, p = {}) {
 }
 
 /** Flat ground band with grass tufts. */
-export function ground2d(ctx, y, p = {}) {
+export function ground2d(ctx, y, p: any = {}) {
   const c = p.color || '#7cc45a';
   ctx.fillStyle = c;
   ctx.fillRect(-6000, y, 12000, 4000);
@@ -165,7 +165,7 @@ export function ground2d(ctx, y, p = {}) {
 }
 
 /** Row of rounded hills. */
-export function hills2d(ctx, y, p = {}) {
+export function hills2d(ctx, y, p: any = {}) {
   const c = p.color || '#5fae55';
   for (let i = -6; i < 6; i++) {
     ctx.beginPath();
@@ -207,7 +207,7 @@ export function sun2d(ctx, x, y, r = 120, t = 0, color = '#ffd23f') {
 }
 
 /** Cartoon sign / label. */
-export function sign2d(ctx, x, y, text, p = {}) {
+export function sign2d(ctx, x, y, text, p: any = {}) {
   const size = p.size || 60;
   ctx.font = `700 ${size}px Poppins, Arial`;
   const w = ctx.measureText(text).width + 60;

@@ -28,7 +28,8 @@ import { clamp, deg, hexToRgb, lerp, v3 } from '../lib/num.js';
 
 /** Load the vendored Babylon bundle and verify WebGL availability. */
 export async function loadBabylonBackend() {
-  const babylon = await import('/vendor/babylon.module.js');
+  const vendorUrl = '/vendor/babylon.module.js';
+  const babylon = await import(vendorUrl);
   if (!babylon.Engine) throw new Error('babylon.module.js is not valid');
 
   const probe = document.createElement('canvas');

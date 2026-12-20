@@ -23,7 +23,7 @@ const makeGroup = (W, p) => W.group({
  * Interior room: floor + 3 walls (+ optional front wall) + baseboard.
  * Returns { group, floor, back, left, right, ceiling, w, d, h }.
  */
-export function room(W, p = {}) {
+export function room(W, p: any = {}) {
   const w = p.w ?? 8, d = p.d ?? 7, h = p.h ?? 3;
   const floorCol = p.floor || '#e9dcc0';
   const wallCol = p.wall || '#f3ead6';
@@ -95,7 +95,7 @@ export function room(W, p = {}) {
  * Window / door / poster as a decal on a wall.
  * x = position along the wall (0 = center), y = base height.
  */
-export function wallDecal(W, wall, p = {}) {
+export function wallDecal(W, wall, p: any = {}) {
   return W.sprite({
     mode: 'fixed', parent: wall, decal: true,
     pos: [p.x ?? 0, p.y ?? 1, 0.015],
@@ -108,7 +108,7 @@ export function wallDecal(W, wall, p = {}) {
 }
 
 /** Window decal with sky gradient, frame, optional moon / scene / curtains. */
-export function windowOn(W, wall, p = {}) {
+export function windowOn(W, wall, p: any = {}) {
   const [w, h] = p.size || [1.4, 1.3];
   const sky = p.sky || ['#7ec4ff', '#d6efff'];
   const frame = p.frame || '#ffffff';
@@ -151,7 +151,7 @@ export function windowOn(W, wall, p = {}) {
 }
 
 /** Door decal with panels and a knob. */
-export function doorOn(W, wall, p = {}) {
+export function doorOn(W, wall, p: any = {}) {
   const [w, h] = p.size || [0.95, 2.1];
   const col = p.color || '#3b6fb6';
   return wallDecal(W, wall, {
@@ -178,7 +178,7 @@ export function doorOn(W, wall, p = {}) {
 }
 
 /** Framed picture decal. */
-export function frameOn(W, wall, p = {}) {
+export function frameOn(W, wall, p: any = {}) {
   const [w, h] = p.size || [0.5, 0.6];
   return wallDecal(W, wall, {
     ...p, size: [w, h],
@@ -200,7 +200,7 @@ export function frameOn(W, wall, p = {}) {
 // Furniture
 // ---------------------------------------------------------------------------
 
-export function couch(W, p = {}) {
+export function couch(W, p: any = {}) {
   const c = p.color || '#c8323a';
   const g = makeGroup(W, p);
   const w = p.w ?? 2.2;
@@ -220,7 +220,7 @@ export function couch(W, p = {}) {
   return g;
 }
 
-export function table(W, p = {}) {
+export function table(W, p: any = {}) {
   const c = p.color || '#a8703f';
   const g = makeGroup(W, p);
   const [w, h, d] = p.size || [1.2, 0.75, 0.7];
@@ -234,7 +234,7 @@ export function table(W, p = {}) {
   return g;
 }
 
-export function chair(W, p = {}) {
+export function chair(W, p: any = {}) {
   const c = p.color || '#7a4b2a';
   const g = makeGroup(W, p);
   W.box({ parent: g, size: [0.45, 0.05, 0.45], pos: [0, 0.45, 0], color: c }); // seat
@@ -247,7 +247,7 @@ export function chair(W, p = {}) {
   return g;
 }
 
-export function lamp(W, p = {}) {
+export function lamp(W, p: any = {}) {
   const g = makeGroup(W, p);
   const c = p.color || '#8fd0c8';
   const h = p.h ?? 1.6;
@@ -259,7 +259,7 @@ export function lamp(W, p = {}) {
   return g;
 }
 
-export function fridge(W, p = {}) {
+export function fridge(W, p: any = {}) {
   const g = makeGroup(W, p);
   const c = p.color || '#cfe9ef';
 
@@ -270,7 +270,7 @@ export function fridge(W, p = {}) {
   return g;
 }
 
-export function bed(W, p = {}) {
+export function bed(W, p: any = {}) {
   const g = makeGroup(W, p);
   const c = p.color || '#5b7fd6';
   const w = p.w ?? 1.6;
@@ -285,7 +285,7 @@ export function bed(W, p = {}) {
   return g;
 }
 
-export function crate(W, p = {}) {
+export function crate(W, p: any = {}) {
   const g = makeGroup(W, p);
   const s = p.s ?? 0.6;
   W.box({ parent: g, size: [s, s, s], color: p.color || '#c99a5b' });
@@ -296,7 +296,7 @@ export function crate(W, p = {}) {
 // Nature
 // ---------------------------------------------------------------------------
 
-export function tree(W, p = {}) {
+export function tree(W, p: any = {}) {
   const g = makeGroup(W, p);
   const h = p.h ?? 3;
   const c = p.color || '#4fae4a';
@@ -316,7 +316,7 @@ export function tree(W, p = {}) {
   return g;
 }
 
-export function bush(W, p = {}) {
+export function bush(W, p: any = {}) {
   const g = makeGroup(W, p);
   const c = p.color || '#4f9e46';
   W.sphere({ parent: g, r: 0.45, pos: [0, 0.3, 0], color: c, wSeg: 10, hSeg: 6 });
@@ -325,7 +325,7 @@ export function bush(W, p = {}) {
 }
 
 /** Simple exterior house (walls + gable roof + door + windows). */
-export function house(W, p = {}) {
+export function house(W, p: any = {}) {
   const g = makeGroup(W, p);
   const w = p.w ?? 5, d = p.d ?? 4, h = p.h ?? 3;
   const c = p.color || '#8ccfd0';
@@ -357,7 +357,7 @@ export function house(W, p = {}) {
 }
 
 /** Outdoor ground + low-poly background hills. */
-export function ground(W, p = {}) {
+export function ground(W, p: any = {}) {
   const s = p.size ?? 80;
   const g = W.plane({ size: [s, s], color: p.color || '#7cc45a', seg: p.seg || 6, outline: false });
 
@@ -380,7 +380,7 @@ export function ground(W, p = {}) {
 }
 
 /** Billboard cloud (Blender turns kind 'cloud' into a volumetric 3D cloud). */
-export function cloud(W, p = {}) {
+export function cloud(W, p: any = {}) {
   const s = p.s ?? 3;
   return W.sprite({
     kind: 'cloud',
@@ -402,7 +402,7 @@ export function cloud(W, p = {}) {
 }
 
 /** World-space label / sign board. */
-export function sign(W, p = {}) {
+export function sign(W, p: any = {}) {
   const [w, h] = p.size || [1.2, 0.5];
   return W.sprite({
     mode: p.billboard ? undefined : 'fixed',
@@ -448,7 +448,7 @@ function profilePrism(points, w) {
 }
 
 /** Cylinder between points a and b (wires, pipes, rails, slanted posts). */
-export function tube(W, a, b, p = {}) {
+export function tube(W, a, b, p: any = {}) {
   const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const L = Math.hypot(...d) || 1e-6;
   const pitch = (Math.acos(Math.max(-1, Math.min(1, d[1] / L))) * 180) / Math.PI;
@@ -462,7 +462,7 @@ export function tube(W, a, b, p = {}) {
 }
 
 /** Sedan (long along X, front = +X). Options: color, rotY, scale. Returns { group, body }. */
-export function car(W, p = {}) {
+export function car(W, p: any = {}) {
   const g = makeGroup(W, p);
   const col = p.color || '#c0272d';
 
@@ -501,7 +501,7 @@ export function car(W, p = {}) {
 }
 
 /** Hanging decorative lights: sagging wire + glowing bulbs. from/to = [x,y,z]. */
-export function stringLights(W, p = {}) {
+export function stringLights(W, p: any = {}) {
   const a = p.from || [-3, 3, 0];
   const b = p.to || [3, 3, 0];
   const n = p.n || 14;
@@ -535,7 +535,7 @@ export function stringLights(W, p = {}) {
 }
 
 /** Street lamp post (metal) with optional lit head. */
-export function lampPost(W, p = {}) {
+export function lampPost(W, p: any = {}) {
   const g = makeGroup(W, p);
   const h = p.h ?? 3.2;
   W.cylinder({ parent: g, r: 0.07, rTop: 0.05, h, sides: 12, color: p.color || '#2b2f36', mat: 'steel' });

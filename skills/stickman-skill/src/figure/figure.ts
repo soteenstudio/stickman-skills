@@ -222,7 +222,7 @@ export function proceduralPose(name, t, speed = 1, phase = null) {
 
 /** Blend two poses key by key. */
 export function blendPose(a, b, k) {
-  const out = {};
+  const out: any = {};
   for (const key of Object.keys(a)) {
     const va = a[key], vb = b[key] ?? va;
     out[key] = Array.isArray(va) ? va.map((v, i) => lerp(v, vb[i], k)) : lerp(va, vb, k);
@@ -313,7 +313,7 @@ const smoothstep = (a, b, x) => {
  *           ik:{R:{p,w},L:{p,w}}, hold, part:'all'|'body'|'arms', rotate }
  * @returns joints in pixels (head, handR, handL, chest, hip, feet, headR)
  */
-export function drawStickman(ctx, x, y, size, st = {}) {
+export function drawStickman(ctx, x, y, size, st: any = {}) {
   const S = { ...DEFAULT_STYLE, ...(st.style || {}) };
   const pose = st.pose || POSES.idle;
   const t = st.t || 0;
@@ -352,7 +352,7 @@ export function drawStickman(ctx, x, y, size, st = {}) {
 
   // feet
   ctx.fillStyle = S.feet;
-  for (const [leg, sign] of [[legR, 1], [legL, -1]]) {
+  for (const [leg, sign] of [[legR, 1], [legL, -1]] as Array<[any, number]>) {
     const fx = leg.end[0] + (turn !== 0 ? Math.sign(turn) * 0.02 : sign * 0.012);
     ctx.beginPath();
     ctx.ellipse(fx, leg.end[1] - 0.005, 0.04, 0.022, 0, 0, Math.PI * 2);
@@ -1069,7 +1069,7 @@ function lerpAngle(a, b, k) {
 }
 
 /** Default two-hand grip anchor: in front of the chest, slightly toward the facing side (screen units). */
-export function holdAnchor(S, turn, flip, hd = {}) {
+export function holdAnchor(S, turn, flip, hd: any = {}) {
   if (hd.at) return hd.at;
   const legLen = S.thigh + S.shin;
   const sc = S.scale || 1;
@@ -1177,7 +1177,7 @@ const SWALLOWED = { addColorStop() {}, width: 0 };
 function maskedContext(real) {
   return new Proxy({}, {
     get: (_target, key) => {
-      if (TRANSFORM_OPS.has(key)) return real[key].bind(real);
+      if (TRANSFORM_OPS.has(key as string)) return real[key].bind(real);
       return typeof real[key] === 'function' ? () => SWALLOWED : real[key];
     },
     set: () => true,

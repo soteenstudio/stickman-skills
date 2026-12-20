@@ -457,7 +457,7 @@ export function createLite3D(canvas) {
 
     // Build the BSP iteratively. Separator choice: a shell face first,
     // otherwise the candidate that splits the fewest faces.
-    const root = { list: faces };
+    const root: any = { list: faces };
     const stack = [root];
     while (stack.length) {
       const node = stack.pop();
@@ -633,7 +633,7 @@ export function createLite3D(canvas) {
 
     // Evict region canvases unused for a few frames (across all scenes, so
     // memory never piles up).
-    for (const o of REGION_OWNERS) {
+    for (const o of REGION_OWNERS as Set<any>) {
       for (const [key, reg] of o._reg) {
         if (reg.used < frameNo - 3) {
           reg.c.width = reg.c.height = 0;

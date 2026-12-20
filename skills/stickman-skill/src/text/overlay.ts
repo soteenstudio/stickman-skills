@@ -35,7 +35,7 @@ function activeChunk(chunks, t) {
   return null;
 }
 
-export function drawCaptions(ctx, W, H, t, chunks, style = {}) {
+export function drawCaptions(ctx, W, H, t, chunks, style: any = {}) {
   const S = { ...DEFAULT_CAPTION_STYLE, ...style };
   if (!S.enabled || !chunks || !chunks.length) return;
 

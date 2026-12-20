@@ -8,7 +8,7 @@
  *  - Hanya sintaks yang bisa di-erase (type annotation, `import type`) yang boleh dipakai: DILARANG
  *    `enum`, `namespace`, `declare`, parameter properties (`constructor(private x)`).
  */
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { spawnSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';

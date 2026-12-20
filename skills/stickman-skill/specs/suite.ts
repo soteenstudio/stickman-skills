@@ -1,40 +1,39 @@
-#!/usr/bin/env python3
-"""Self-test fondasi teknis: engine 2D, engine 3D Lite, engine 3D Three.js (bila tersedia),
-pergerakan kamera, sinkronisasi audio (timeline + caption), 3 rasio, ekspor MP4 + QC.
+#!/usr/bin/env node
+/**
+ * Technical foundation self-test: 2D engine, 3D Lite3D, 3D Babylon.js (when
+ * available), camera motion, audio sync (timeline + captions), 3 aspect
+ * ratios, MP4 export + QC.
+ *
+ *   node specs/suite.ts              full test (720p, a few seconds)
+ *   node specs/suite.ts --babylon    require the Babylon.js backend (CI)
+ *   node specs/suite.ts --keep DIR   keep the test projects in DIR
+ *   node specs/suite.ts --quick      skip the heavy sub-suites
+ *
+ * Also runs the layer/occlusion suites unless quick.
+ * A mode only counts as passing if a frame was actually rendered and it
+ * differs from an empty frame.
+ */
 
-  python specs/selftest.py            uji lengkap (720p, beberapa detik)
-  python specs/selftest.py --three    wajibkan backend Three.js (gagal bila tidak tersedia) — dipakai CI
-  python specs/selftest.py --keep DIR simpan project uji di DIR
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { isMain, findBabylon, launchBrowser, openPlayer, saveJson, startServer, which } from '../pipeline/shared.ts';
+import { main as timelineMain } from '../pipeline/cue.ts';
+import { main as rasterMain } from '../pipeline/raster.ts';
+import { main as muxMain } from '../pipeline/mux.ts';
+import { main as inspectMain } from '../pipeline/inspect.ts';
 
-Termasuk uji layer/occlusion (specs/layertest.py) kecuali mode cepat.
-Mode hanya dinyatakan lulus bila frame benar-benar ter-render dan berbeda dari frame kosong.
-"""
-from __future__ import annotations
-
-import argparse
-import base64
-import io
-import json
-import subprocess
-import sys
-import tempfile
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import find_three, launch_browser, open_player, save_json, start_server  # noqa: E402
-
-SCENE_2D = """export const meta = { mode: '2d' };
+// Two scene files exercising exactly what the suite measures.
+const SCENE_2D = `export const meta = { mode: '2d' };
 export default function (S) {
   const L = S.layer({ parallax: 1 });
   L.draw((ctx) => { S.props2d.ground2d(ctx, 300); S.props2d.house2d(ctx, 0, 300); });
   const c = L.character({ pos: [-250, 330], style: { shirt: '#e0503a' } });
   c.act([{ t: 0, pose: 'walk', speed: 1.5 }]); c.move([{ t: 0, v: [-250, 330] }, { t: S.duration, v: [150, 330] }]); c.turn([{ t: 0, v: 90 }]);
   S.cam.shot(0, { x: 0, y: 0, zoom: 1 }); S.cam.shot(S.duration, { x: 0, y: 100, zoom: 1.5 });
-}"""
+}`;
 
-SCENE_3D = """export const meta = { mode: '3d', world: { sky: { top: '#9fd0ff', bottom: '#eaf6ff' } } };
+const SCENE_3D = `export const meta = { mode: '3d', world: { sky: { top: '#9fd0ff', bottom: '#eaf6ff' } } };
 export default function (S) {
   const { W, cam, props } = S;
   const r = props.room(W, { w: 6, d: 6, h: 3 });
@@ -45,148 +44,251 @@ export default function (S) {
   W.particles({ origin: [0, 1.5, 0], spread: [2, 1, 2], count: 30, velocity: [0, 0.3, 0], gravity: 0 });
   cam.shot(0, { target: h, yaw: -40, pitch: 10, dist: 3.5 });
   cam.shot(S.duration, { target: h, yaw: 40, pitch: 5, dist: 2.2 });
-}"""
+}`;
 
+/** Build a small two-scene project (3D + 2D) for one backend. */
+async function makeProject(dir: string, backend: string): Promise<string> {
+  const project = path.join(dir, `proj_${backend}`);
+  fs.mkdirSync(path.join(project, 'scenes'), { recursive: true });
+  fs.mkdirSync(path.join(project, 'audio'), { recursive: true });
 
-def make_project(d: Path, backend: str) -> Path:
-    p = d / f"proj_{backend}"
-    (p / "scenes").mkdir(parents=True, exist_ok=True)
-    (p / "audio").mkdir(exist_ok=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=3", "-c:a", "libmp3lame", str(p / "audio/narration.mp3")], check=True)
-    words = [{"i": i, "text": w, "start": 0.2 + i * 0.4, "end": 0.5 + i * 0.4} for i, w in enumerate("Ini uji sinkron narasi dan kamera bergerak.".split())]
-    save_json(p / "words.json", words)
-    (p / "scenes/a.js").write_text(SCENE_3D)
-    (p / "scenes/b.js").write_text(SCENE_2D)
-    save_json(p / "storyboard.json", {"title": "selftest", "fps": 30, "aspect": "9:16", "resolution": "720p", "audio": "audio/narration.mp3", "backend3d": backend,
-                                       "scenes": [{"id": "a", "file": "scenes/a.js", "startWord": 0}, {"id": "b", "file": "scenes/b.js", "start": 1.6, "mode": "2d", "transition": {"type": "whip", "dur": 0.3}}]})
-    py = sys.executable
-    subprocess.run([py, str(ROOT / "pipeline/timeline.py"), "captions", str(p)], check=True, capture_output=True)
-    subprocess.run([py, str(ROOT / "pipeline/timeline.py"), "build", str(p)], check=True, capture_output=True)
-    return p
+  // A short narration tone keeps the whole audio/export path realistic.
+  let hasAudio = false;
+  if (Boolean(which('ffmpeg'))) {
+    const rc = await import('../pipeline/shared.ts').then(({ run }) => {
+      try {
+        run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=3',
+          '-c:a', 'libmp3lame', path.join(project, 'audio', 'narration.mp3')], { check: true });
+        return 0;
+      } catch { return 1; }
+    });
+    hasAudio = rc === 0;
+  }
 
+  const words = 'Ini uji sinkron narasi dan kamera bergerak.'.split(/\s+/)
+    .map((w, i) => ({ i, text: w, start: 0.2 + i * 0.4, end: 0.5 + i * 0.4 }));
+  saveJson(path.join(project, 'words.json'), words);
 
-def frame_stats(data_url: str):
-    from PIL import Image
-    import numpy as np
-    im = np.asarray(Image.open(io.BytesIO(base64.b64decode(data_url.split(",", 1)[1]))).convert("RGB")).astype(float)
-    return float(im.std()), im
+  fs.writeFileSync(path.join(project, 'scenes', 'a.ts'), SCENE_3D, 'utf8');
+  fs.writeFileSync(path.join(project, 'scenes', 'b.ts'), SCENE_2D, 'utf8');
 
+  saveJson(path.join(project, 'storyboard.json'), {
+    title: 'selftest', fps: 30, aspect: '9:16', resolution: '720p',
+    ...(hasAudio ? { audio: 'audio/narration.mp3' } : { duration: 3 }),
+    backend3d: backend,
+    scenes: [
+      { id: 'a', file: 'scenes/a.ts', startWord: 0 },
+      { id: 'b', file: 'scenes/b.ts', start: 1.6, mode: '2d', transition: { type: 'whip', dur: 0.3 } },
+    ],
+  });
 
-def run_selftest(work: Path, quick: bool = False, require_three: bool = False) -> dict:
-    from playwright.sync_api import sync_playwright
-    res = {"2d": False, "lite3d": False, "three": False, "camera_motion": False, "aspects": {}, "export_mp4": False, "audio_sync": False, "errors": []}
-    backends = ["lite"] + (["three"] if (find_three() or require_three) else [])
-    for be in backends:
-        p = make_project(work, be)
-        srv, port = start_server(p)
-        try:
-            with sync_playwright() as pw:
-                br = launch_browser(pw)
-                page, info, logs = open_player(br, port)
-                try:
-                    a0 = page.evaluate("() => window.__frame(6, 0.9)")
-                    used = page.evaluate("() => window.__state.scenes[0].inst.backend")
-                    a1 = page.evaluate("() => window.__frame(40, 0.9)")
-                    b0 = page.evaluate("() => window.__frame(70, 0.9)")
-                    s0, i0 = frame_stats(a0); s1, i1 = frame_stats(a1); sb, _ = frame_stats(b0)
-                    moved = float(abs(i0 - i1).mean())
-                    ok3d = s0 > 10 and used == be
-                    if be == "lite": res["lite3d"] = ok3d
-                    else: res["three"] = ok3d
-                    res["2d"] = res["2d"] or sb > 10
-                    res["camera_motion"] = res["camera_motion"] or moved > 3
-                    if be == "three" and used != "three":
-                        res["errors"].append(f"three diminta tetapi dipakai {used}: {[l for l in logs if 'three' in l.lower()][:2]}")
-                except Exception as e:
-                    res["errors"].append(f"{be}: {e} | {logs[-5:]}")
-                if be == "lite" and not quick:
-                    for asp in ("16:9", "1:1"):
-                        try:
-                            w, h = {"16:9": (1280, 720), "1:1": (720, 720)}[asp]
-                            pg2, _, _ = open_player(br, port, w, h)
-                            st, im = frame_stats(pg2.evaluate("() => window.__frame(20, 0.9)"))
-                            res["aspects"][asp] = st > 10 and im.shape[1] == w and im.shape[0] == h
-                        except Exception as e:
-                            res["aspects"][asp] = False; res["errors"].append(f"aspect {asp}: {e}")
-                    res["aspects"]["9:16"] = res["lite3d"]
-                br.close()
-        finally:
-            srv.shutdown()
-        if be == "lite":
-            py = sys.executable
-            r1 = subprocess.run([py, str(ROOT / "pipeline/render.py"), str(p)], capture_output=True, text=True)
-            r2 = subprocess.run([py, str(ROOT / "pipeline/encode.py"), str(p)], capture_output=True, text=True)
-            r3 = subprocess.run([py, str(ROOT / "pipeline/qc.py"), str(p)], capture_output=True, text=True)
-            try:
-                rep = json.loads(r3.stdout)
-                res["export_mp4"] = r1.returncode == 0 and r2.returncode == 0 and rep["info"]["codec"] == "h264"
-                res["audio_sync"] = rep["ok"] and rep["info"]["audio_streams"] == 1
-                res["qc"] = {"ok": rep["ok"], "issues": rep["issues"]}
-            except Exception as e:
-                res["errors"].append(f"render/encode/qc: {e} {r1.stderr[-300:]} {r2.stderr[-300:]} {r3.stdout[-300:]}")
-    if not quick:
-        try:
-            from layertest import run_layertest
-            lt = run_layertest(work / "layers", require_three=require_three)
-            res["layers"] = lt["ok"]
-            res["layer_cases"] = {be: {k: v.get("ok") for k, v in o.items()} for be, o in lt["backends"].items()}
-            if not lt["ok"]:
-                res["errors"].append(f"layertest gagal: {res['layer_cases']} {lt['errors'][:2]}")
-            from sharptest import run_sharp
-            sh = run_sharp(work / "sharp", require_three=require_three)
-            res["sharp"] = sh["ok"]
-            res["sharp_cases"] = {be: {k: v["edge_px"] for k, v in o.items()} for be, o in sh["backends"].items()}
-            if not sh["ok"]:
-                res["errors"].append(f"sharptest (buram) gagal: {res['sharp_cases']}")
-            from gaittest import run_gait
-            gt = run_gait()
-            res["gait"] = gt["ok"]
-            if not gt["ok"]:
-                res["errors"].append(f"gaittest (jalan melayang/meluncur) gagal: {gt}")
-            from holdtest import run_hold
-            ht = run_hold()
-            res["hold"] = ht["ok"]
-            if not ht["ok"]:
-                res["errors"].append(f"holdtest (tangan memegang/meraih, papan, kepala/rambut) gagal: {ht}")
-            from perftest import run_perf
-            pf = run_perf(work / "perf", require_three=require_three)
-            res["perf"] = pf["ok"]
-            res["perf_sec_per_frame"] = {be: v["sec_per_frame"] for be, v in pf["backends"].items()}
-            if not pf["ok"]:
-                res["errors"].append(f"perftest (render terlalu lambat) gagal: {res['perf_sec_per_frame']}")
-            if find_three():
-                from layercompare import run_compare
-                lc = run_compare(work / "compare", n=20, seed=5)
-                res["layer_compare"] = lc.get("summary")
-                if not lc["ok"]:
-                    res["layers"] = False
-                    res["errors"].append(f"layercompare (layer terbalik) gagal: {lc.get('summary')}")
-            from layerfuzz import run_fuzz
-            fz = run_fuzz(work / "fuzz", n=40, seed=7, require_three=require_three)
-            res["layer_fuzz"] = {be: f"{v['passed']}/{v['total']}" for be, v in fz["backends"].items()}
-            if not fz["ok"]:
-                res["layers"] = False
-                res["errors"].append(f"layerfuzz gagal: {[(be, v['fails'][:3]) for be, v in fz['backends'].items() if v['fails']]}")
-        except Exception as e:
-            res["layers"] = False; res["errors"].append(f"layertest: {e}")
-    return res
+  await timelineMain(['captions', project]);
+  await timelineMain(['build', project]);
+  return project;
+}
 
+export interface SuiteOptions { quick?: boolean; requireBabylon?: boolean }
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--three", action="store_true")
-    ap.add_argument("--keep", default=None)
-    a = ap.parse_args()
-    if a.keep:
-        work = Path(a.keep).resolve(); work.mkdir(parents=True, exist_ok=True)
-        res = run_selftest(work, require_three=a.three)
-    else:
-        with tempfile.TemporaryDirectory() as td:
-            res = run_selftest(Path(td), require_three=a.three)
-    print(json.dumps(res, indent=2))
-    ok = res["2d"] and res["lite3d"] and res["export_mp4"] and res["audio_sync"] and res.get("layers", True) and res.get("sharp", True) and res.get("perf", True) and res.get("gait", True) and res.get("hold", True) and (res["three"] or not a.three)
-    sys.exit(0 if ok else 1)
+export async function runSelftest(work: string, opts: SuiteOptions = {}): Promise<any> {
+  const res: any = {
+    '2d': false, lite3d: false, babylon: false, camera_motion: false,
+    aspects: {}, export_mp4: false, audio_sync: false, errors: [],
+  };
 
+  const backends = ['lite', ...((findBabylon() || opts.requireBabylon) ? ['babylon'] : [])];
 
-if __name__ == "__main__":
-    main()
+  for (const backend of backends) {
+    const project = await makeProject(work, backend);
+    const { server, port } = await startServer(project);
+
+    try {
+      const browser = await launchBrowser();
+      try {
+        const { page, logs } = await openPlayer(browser, port);
+        try {
+          // Render three probe frames and measure them in-page.
+          const probe = await page.evaluate(async () => {
+            const grab = async (i: number) => {
+              const url = await (window as any).__frame(i, 0.9);
+              const im = new Image();
+              im.src = url;
+              await im.decode();
+              const c = document.createElement('canvas');
+              c.width = im.width;
+              c.height = im.height;
+              const x = c.getContext('2d', { willReadFrequently: true })!;
+              x.drawImage(im, 0, 0);
+              return { data: x.getImageData(0, 0, im.width, im.height).data, w: im.width, h: im.height };
+            };
+            const std = (d: Uint8ClampedArray) => {
+              let n = 0, s = 0, s2 = 0;
+              for (let i = 0; i < d.length; i += 4) {
+                for (let k = 0; k < 3; k++) { const v = d[i + k]; n++; s += v; s2 += v * v; }
+              }
+              const mean = s / n;
+              return Math.sqrt(Math.max(0, s2 / n - mean * mean));
+            };
+            const a0 = await grab(6);
+            const used = (window as any).__state.scenes[0].inst.backend;
+            const a1 = await grab(40);
+            const b0 = await grab(70);
+            let diff = 0, count = 0;
+            for (let i = 0; i < a0.data.length; i += 4) {
+              for (let k = 0; k < 3; k++) { diff += Math.abs(a0.data[i + k] - a1.data[i + k]); count++; }
+            }
+            return { s0: std(a0.data), sb: std(b0.data), moved: diff / count, used, size: [a0.w, a0.h] };
+          });
+
+          const ok3d = probe.s0 > 10 && probe.used === backend;
+          if (backend === 'lite') res.lite3d = ok3d;
+          else res.babylon = ok3d;
+
+          res['2d'] = res['2d'] || probe.sb > 10;
+          res.camera_motion = res.camera_motion || probe.moved > 3;
+
+          if (backend === 'babylon' && probe.used !== 'babylon') {
+            res.errors.push(`babylon diminta tetapi dipakai ${probe.used}: ${logs.filter((l) => /babylon/i.test(l)).slice(0, 2)}`);
+          }
+
+          // Aspect ratios (Lite3D only, as before).
+          if (backend === 'lite' && !opts.quick) {
+            for (const asp of ['16:9', '1:1']) {
+              try {
+                const [w, h] = asp === '16:9' ? [1280, 720] : [720, 720];
+                const second = await openPlayer(browser, port, w, h);
+                const info = await second.page.evaluate(async () => {
+                  const url = await (window as any).__frame(20, 0.9);
+                  const im = new Image();
+                  im.src = url;
+                  await im.decode();
+                  const c = document.createElement('canvas');
+                  c.width = im.width;
+                  c.height = im.height;
+                  const x = c.getContext('2d', { willReadFrequently: true })!;
+                  x.drawImage(im, 0, 0);
+                  const d = x.getImageData(0, 0, im.width, im.height).data;
+                  let n = 0, s = 0, s2 = 0;
+                  for (let i = 0; i < d.length; i += 4) {
+                    for (let k = 0; k < 3; k++) { const v = d[i + k]; n++; s += v; s2 += v * v; }
+                  }
+                  const mean = s / n;
+                  return { std: Math.sqrt(Math.max(0, s2 / n - mean * mean)), w: im.width, h: im.height };
+                });
+                res.aspects[asp] = info.std > 10 && info.w === w && info.h === h;
+              } catch (e) {
+                res.aspects[asp] = false;
+                res.errors.push(`aspect ${asp}: ${e}`);
+              }
+            }
+            res.aspects['9:16'] = res.lite3d;
+          }
+        } catch (e) {
+          res.errors.push(`${backend}: ${e} | ${logs.slice(-5)}`);
+        }
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      server.close();
+    }
+
+    // Full export path once, on Lite3D.
+    if (backend === 'lite') {
+      try {
+        const r1 = await rasterMain([project]);
+        const r2 = await muxMain([project]);
+        const r3 = await inspectMain([project]);
+        const report = JSON.parse(fs.readFileSync(path.join(project, 'render', 'qc', 'qc_report.json'), 'utf8'));
+        res.export_mp4 = r1 === 0 && r2 === 0 && report?.info?.codec === 'h264';
+        res.audio_sync = r3 === 0 && report?.info?.audio_streams === 1;
+        res.qc = { ok: report?.ok, issues: report?.issues };
+      } catch (e) {
+        res.errors.push(`render/encode/qc: ${e}`);
+      }
+    }
+  }
+
+  if (opts.quick) return res;
+
+  // ---- deeper suites ----
+  try {
+    const { runLayertest } = await import('./layers.ts');
+    const lt = await runLayertest(path.join(work, 'layers'), { requireBabylon: opts.requireBabylon });
+    res.layers = lt.ok;
+    res.layer_cases = Object.fromEntries(Object.entries(lt.backends).map(([be, o]: [string, any]) =>
+      [be, Object.fromEntries(Object.entries(o).map(([k, v]: [string, any]) => [k, v.ok]))]));
+    if (!lt.ok) res.errors.push(`layertest gagal: ${JSON.stringify(res.layer_cases)}`);
+
+    const { runSharp } = await import('./sharpness.ts');
+    const sh = await runSharp(path.join(work, 'sharp'), { requireBabylon: opts.requireBabylon });
+    res.sharp = sh.ok;
+    res.sharp_cases = Object.fromEntries(Object.entries(sh.backends).map(([be, o]: [string, any]) =>
+      [be, Object.fromEntries(Object.entries(o).map(([k, v]: [string, any]) => [k, v.edge_px]))]));
+    if (!sh.ok) res.errors.push(`sharptest (buram) gagal: ${JSON.stringify(res.sharp_cases)}`);
+
+    const { runGait } = await import('./gait.ts');
+    const gt = await runGait();
+    res.gait = gt.ok;
+    if (!gt.ok) res.errors.push(`gaittest (jalan melayang/meluncur) gagal: ${JSON.stringify(gt)}`);
+
+    const { runHold } = await import('./grasp.ts');
+    const ht = await runHold();
+    res.hold = ht.ok;
+    if (!ht.ok) res.errors.push(`holdtest (tangan memegang/meraih, papan, kepala/rambut) gagal: ${JSON.stringify(ht)}`);
+
+    const { runPerf } = await import('./speed.ts');
+    const pf = await runPerf(path.join(work, 'perf'), opts.requireBabylon);
+    res.perf = pf.ok;
+    res.perf_sec_per_frame = Object.fromEntries(Object.entries(pf.backends).map(([be, v]: [string, any]) => [be, v.sec_per_frame]));
+    if (!pf.ok) res.errors.push(`perftest (render terlalu lambat) gagal: ${JSON.stringify(res.perf_sec_per_frame)}`);
+
+    if (findBabylon()) {
+      const { runCompare } = await import('./parity.ts');
+      const lc = await runCompare(path.join(work, 'compare'), { n: 20, seed: 5 });
+      res.layer_compare = lc.summary;
+      if (!lc.ok) { res.layers = false; res.errors.push(`layercompare (layer terbalik) gagal: ${JSON.stringify(lc.summary)}`); }
+    }
+
+    const { runFuzz } = await import('./fuzz.ts');
+    const fz = await runFuzz(path.join(work, 'fuzz'), { n: 40, seed: 7, requireBabylon: opts.requireBabylon });
+    res.layer_fuzz = Object.fromEntries(Object.entries(fz.backends).map(([be, v]: [string, any]) => [be, `${v.passed}/${v.total}`]));
+    if (!fz.ok) {
+      res.layers = false;
+      res.errors.push(`layerfuzz gagal: ${JSON.stringify(Object.entries(fz.backends).filter(([, v]: [string, any]) => v.fails.length > 0).map(([be, v]: [string, any]) => [be, v.fails.slice(0, 3)]))}`);
+    }
+  } catch (e) {
+    res.layers = false;
+    res.errors.push(`layertest: ${e}`);
+  }
+
+  return res;
+}
+
+export async function main(argv: string[] = []): Promise<number> {
+  const requireBabylon = argv.includes('--babylon') || argv.includes('--three');
+  const quick = argv.includes('--quick');
+  const ki = argv.indexOf('--keep');
+  const keep = ki >= 0 ? argv[ki + 1] : null;
+
+  const workDir = keep ? path.resolve(keep) : fs.mkdtempSync(path.join(os.tmpdir(), 'sa_selftest_'));
+  try {
+    if (keep) fs.mkdirSync(workDir, { recursive: true });
+    const res = await runSelftest(workDir, { quick, requireBabylon });
+    console.log(JSON.stringify(res, null, 2));
+
+    const ok = res['2d'] && res.lite3d && res.export_mp4 && res.audio_sync
+      && (res.layers ?? true) && (res.sharp ?? true) && (res.perf ?? true)
+      && (res.gait ?? true) && (res.hold ?? true)
+      && (res.babylon || !requireBabylon);
+    return ok ? 0 : 1;
+  } finally {
+    if (!keep) fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+if (isMain(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => { console.error(e?.stack ?? String(e)); process.exit(1); },
+  );
+}

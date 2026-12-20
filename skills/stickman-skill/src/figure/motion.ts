@@ -8,8 +8,8 @@ import { getEase } from '../lib/curves.js';
 
 let _uid = 1;
 
-export function createCharacter(opts = {}) {
-  const ch = {
+export function createCharacter(opts: any = {}) {
+  const ch: any = {
     kind: 'character',
     id: opts.id || `char${_uid}`,
     seed: opts.seed ?? _uid++,
@@ -194,7 +194,7 @@ export function createCharacter(opts = {}) {
 
   /** Accumulated expression state at time t. */
   ch.exprAt = (t) => {
-    const e = {};
+    const e: any = {};
     for (const f of ch.faces) if (f.t <= t) Object.assign(e, f);
     return e;
   };

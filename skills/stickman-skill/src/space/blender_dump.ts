@@ -37,7 +37,11 @@ function mul(a, b) {
   return out;
 }
 
-const translateM = (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
+/** Translation matrix; accepts (x, y, z) or a single [x, y, z] array. */
+const translateM = (...args: any[]) => {
+  const [x, y, z] = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+  return [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
+};
 const scaleM = (x, y, z) => [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1];
 const rotX = (a) => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1]; };
 const rotY = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1]; };
@@ -88,7 +92,8 @@ function faceColor(o, face) {
  * exp.static()      ΓåÆ { env, objects:[...], images:{key:dataURL} }
  * exp.frame(tLocal) ΓåÆ { cam, xf:{id:[m16]|null}, img:{id:key}, parts:{id:[[x,y,z]...]}, images:{key:dataURL} }
  */
-export function createBlenderExport({ world, cam, hooks, W: SW, H: SH }) {
+export function createBlenderExport(opts: any) {
+  const { world, cam, hooks, W: SW, H: SH } = opts;
   const objects = world.objects;
   const ids = new Map();
   objects.forEach((o, i) => ids.set(o, `o${i}`));
@@ -135,7 +140,7 @@ export function createBlenderExport({ world, cam, hooks, W: SW, H: SH }) {
       c: faceColor(o, f),
       s: f.smoothGroup ? 1 : 0,
     }));
-    const d = { verts, faces };
+    const d: any = { verts, faces };
     if (o.texture && o.mesh.uv) d.uv = o.mesh.uv;
     return d;
   }
@@ -158,7 +163,7 @@ export function createBlenderExport({ world, cam, hooks, W: SW, H: SH }) {
 
   function staticDump() {
     const env = world.env;
-    const images = {};
+    const images: any = {};
     const out = [];
 
     for (const o of objects) {
@@ -189,7 +194,7 @@ export function createBlenderExport({ world, cam, hooks, W: SW, H: SH }) {
         if (o.texture && o.mesh.uv) {
           const key = `tex_${id}`;
           images[key] = drawTexture(o, 0);
-          d.tex = key;
+          (d as any).tex = key;
         }
         out.push(d);
       } else if (o.type === 'character') {
@@ -261,7 +266,7 @@ export function createBlenderExport({ world, cam, hooks, W: SW, H: SH }) {
     const depthOf = (p) =>
       Math.max(0.08, (p[0] - pose.pos[0]) * f[0] + (p[1] - pose.pos[1]) * f[1] + (p[2] - pose.pos[2]) * f[2]);
 
-    const images = {}, xf = {}, img = {}, parts = {};
+    const images = {}, xf = {}, img = {}, parts: any = {};
 
     // Camera matrix: right/up/-forward columns + position (Blender looks down -Z).
     const camM = [

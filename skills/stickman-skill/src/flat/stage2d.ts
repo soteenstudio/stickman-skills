@@ -7,8 +7,8 @@ import { getEase } from '../lib/curves.js';
 import { drawStickman, charView } from '../figure/figure.js';
 import { createCharacter } from '../figure/motion.js';
 
-export function createStage2D(opts = {}) {
-  const st = {
+export function createStage2D(opts: any = {}) {
+  const st: any = {
     refW: opts.refW || 1080,
     layers: [],
     bg: opts.bg || ['#bfe3ff', '#fff4dc'],
@@ -21,8 +21,8 @@ export function createStage2D(opts = {}) {
    * parallax 0 = glued to the screen (far background), 1 = world speed,
    * > 1 = foreground. Lower parallax draws further back.
    */
-  st.layer = (p = {}) => {
-    const L = {
+  st.layer = (p: any = {}) => {
+    const L: any = {
       parallax: p.parallax ?? 1,
       items: [],
       id: p.id,
@@ -37,10 +37,10 @@ export function createStage2D(opts = {}) {
     };
 
     /** Free canvas drawing in world coordinates: draw(ctx, t). */
-    L.draw = (fn, extra = {}) => L.add({ kind: 'draw', fn, z: extra.z || 0, update: extra.update });
+    L.draw = (fn, extra: any = {}) => L.add({ kind: 'draw', fn, z: extra.z || 0, update: extra.update });
 
     /** Add a stickman character to this layer. */
-    L.character = (o = {}) => {
+    L.character = (o: any = {}) => {
       const ch = createCharacter({ height: 420, ...o });
       L.add({ kind: 'char', ch, z: o.z || 0 });
       return ch;
@@ -54,7 +54,7 @@ export function createStage2D(opts = {}) {
   // ---------------------------------------------------------------------
   // 2D camera
   // ---------------------------------------------------------------------
-  const cam = {
+  const cam: any = {
     keys: [],
     handheld: { amp: 6, rot: 0.25, freq: 0.3, ...(opts.handheld || {}) },
     shakes: [],

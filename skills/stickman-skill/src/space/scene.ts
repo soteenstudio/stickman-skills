@@ -24,7 +24,7 @@ const nextId = (prefix) => `${prefix}${++_idCounter}`;
 // ---------------------------------------------------------------------------
 
 /** Axis-aligned box. anchor 'bottom' puts Y=0 at the base. */
-export function boxMesh(w, h, d, anchor = 'bottom', colors = {}) {
+export function boxMesh(w, h, d, anchor = 'bottom', colors: any = {}) {
   const y0 = anchor === 'bottom' ? 0 : -h / 2;
   const y1 = y0 + h;
   const x = w / 2, z = d / 2;
@@ -164,8 +164,8 @@ export function toWorld(p, o) {
 // World
 // ---------------------------------------------------------------------------
 
-export function createWorld(opts = {}) {
-  const W = {
+export function createWorld(opts: any = {}) {
+  const W: any = {
     objects: [],
     byId: {},
     env: {
@@ -226,40 +226,40 @@ export function createWorld(opts = {}) {
   });
 
   /** Box. size [w, h, d]; anchor 'bottom' means pos is the base center. colors: {top, sides, front, ...} */
-  W.box = (p = {}) => {
+  W.box = (p: any = {}) => {
     const [w, h, d] = p.size || [1, 1, 1];
     return meshObj('box', boxMesh(w, h, d, p.anchor || 'bottom', p.colors || {}), p);
   };
 
   /** Horizontal plane (floor). size [w, d], seg, checker [c1, c2]. Use rot for walls. */
-  W.plane = (p = {}) => {
+  W.plane = (p: any = {}) => {
     const [w, d] = p.size || [10, 10];
     return meshObj('plane', planeMesh(w, d, p.seg || (p.checker ? p.checkerN || 8 : 1), p.checker), {
       layer: 0, castShadow: false, outline: false, doubleSided: true, ...p,
     });
   };
 
-  W.cylinder = (p = {}) => meshObj('cylinder',
+  W.cylinder = (p: any = {}) => meshObj('cylinder',
     cylinderMesh(p.r ?? 0.5, p.h ?? 1, p.sides || 14, p.rTop ?? null, p.anchor || 'bottom', p.caps ?? true),
     { smooth: true, ...p });
 
-  W.cone = (p = {}) => meshObj('cone',
+  W.cone = (p: any = {}) => meshObj('cone',
     cylinderMesh(p.r ?? 0.5, p.h ?? 1, p.sides || 14, 0, p.anchor || 'bottom'),
     { smooth: true, ...p });
 
-  W.sphere = (p = {}) => meshObj('sphere',
+  W.sphere = (p: any = {}) => meshObj('sphere',
     sphereMesh(p.r ?? 0.5, p.wSeg || 14, p.hSeg || 9), { smooth: true, ...p });
 
-  W.extrude = (p = {}) => meshObj('extrude', extrudeMesh(p.points, p.h ?? 1), p);
+  W.extrude = (p: any = {}) => meshObj('extrude', extrudeMesh(p.points, p.h ?? 1), p);
 
   /** Free mesh: { verts:[[x,y,z]], faces:[{idx, color}] } */
-  W.mesh = (p = {}) => meshObj('custom', p.mesh, p);
+  W.mesh = (p: any = {}) => meshObj('custom', p.mesh, p);
 
   /**
    * Vertical wall from a=[x,z] to b=[x,z], centered between the points.
    * `texture` can turn it into wallpaper / a window wall.
    */
-  W.wall = (p = {}) => {
+  W.wall = (p: any = {}) => {
     const [ax, az] = p.from, [bx, bz] = p.to;
     const h = p.h ?? 2.8;
     const y0 = p.y0 ?? 0;
@@ -279,7 +279,7 @@ export function createWorld(opts = {}) {
   };
 
   /** Group / empty node. Children reference it with { parent: group }. */
-  W.group = (p = {}) => add({
+  W.group = (p: any = {}) => add({
     type: 'group',
     pos: p.pos || [0, 0, 0],
     rot: p.rot || [0, 0, 0],
@@ -298,7 +298,7 @@ export function createWorld(opts = {}) {
    * mode 'billboard' always faces the camera; 'fixed' is a static textured
    * plane placed with rot.
    */
-  W.sprite = (p = {}) => {
+  W.sprite = (p: any = {}) => {
     if (p.mode === 'fixed') {
       const [w, h] = p.size || [1, 1];
       const m = planeMesh(w, h, p.seg || (p.bend ? 16 : 4));
@@ -357,7 +357,7 @@ export function createWorld(opts = {}) {
   };
 
   /** Stickman character (billboard that knows its facing). opts = createCharacter opts + height. */
-  W.character = (opts = {}) => {
+  W.character = (opts: any = {}) => {
     const ch = createCharacter({ height: 1.7, ...opts });
     add({
       type: 'character',
@@ -373,7 +373,7 @@ export function createWorld(opts = {}) {
   };
 
   /** Point light (glow sprite + local grading influence). */
-  W.light = (p = {}) => add({
+  W.light = (p: any = {}) => add({
     type: 'light',
     pos: p.pos || [0, 2, 0],
     color: p.color || '#ffd27a',
@@ -386,7 +386,7 @@ export function createWorld(opts = {}) {
   });
 
   /** Simple deterministic particles (dust, sparks, rain). */
-  W.particles = (p = {}) => add({
+  W.particles = (p: any = {}) => add({
     type: 'particles',
     layer: p.layer ?? 2,
     count: p.count || 60,
@@ -445,7 +445,7 @@ export function createWorld(opts = {}) {
    * left/right edges so the grip always reads correctly.
    */
   W.attachments = [];
-  W.attach = (obj, ch, opts = {}) => {
+  W.attach = (obj, ch, opts: any = {}) => {
     obj = W.get(obj);
     W.attachments.push({
       obj, ch,
@@ -592,7 +592,7 @@ export function createWorld(opts = {}) {
       s._board = B;
 
       // 2) Hand IK targets in character screen units.
-      const ik = {};
+      const ik: any = {};
       const fl = flip ? -1 : 1;
       for (const q of reaches) {
         const u = boardUnits(B, pose, q.P, h);
@@ -674,7 +674,7 @@ export function createWorld(opts = {}) {
  *   rb = board right vector, k = vertical foreshortening compensation,
  *   g = drawing height factor, m = pull scale, L = camera distance.
  */
-export function charBoard(pose, s, h, kind = 'babylon', pull = null) {
+export function charBoard(pose, s, h, kind = 'babylon', pull = null): any {
   const C = pose.pos, P = s.pos;
   const dx = C[0] - P[0], dz = C[2] - P[2];
   const L = Math.hypot(dx, dz) || 1e-6;

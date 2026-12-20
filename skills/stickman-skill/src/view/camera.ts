@@ -6,8 +6,8 @@
 import { v3, lerp, lerpAngle, deg, fbm1, clamp } from '../lib/num.js';
 import { getEase } from '../lib/curves.js';
 
-export function createCamera3D(world, opts = {}) {
-  const cam = {
+export function createCamera3D(world, opts: any = {}) {
+  const cam: any = {
     keys: [],
     // Subtle always-on drift so no frame looks frozen.
     handheld: { amp: 0.025, rot: 0.35, freq: 0.32, ...(opts.handheld || {}) },
