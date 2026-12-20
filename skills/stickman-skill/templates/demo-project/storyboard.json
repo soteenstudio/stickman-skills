@@ -1,0 +1,6 @@
+{"title":"demo_burglar","fps":30,"aspect":"9:16","resolution":"1080p","audio":"audio/narration.mp3","backend3d":"auto",
+ "defaultTransition":{"type":"whip","dur":0.35,"dir":"left"},
+ "scenes":[{"id":"s01","startWord":0,"notes":"HOOK malam"},
+           {"id":"s02","startWord":7,"transition":{"type":"zoom","dur":0.4}},
+           {"id":"s03","startWord":19,"transition":{"type":"whip","dur":0.35,"dir":"left"}},
+           {"id":"s04","startWord":29,"transition":{"type":"whip","dur":0.35,"dir":"up"}}]}

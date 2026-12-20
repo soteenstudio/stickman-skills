@@ -1,0 +1,278 @@
+// Prefab props 3D yang dirakit dari primitif World. Ini CONTOH & titik awal —
+// AI bebas membuat objek baru (W.box/cylinder/sphere/extrude/mesh/sprite) sesuai kebutuhan cerita.
+// Semua prefab mengembalikan group sehingga bisa dipindah/diputar/dianimasikan sebagai satu kesatuan.
+import { shade } from '../core/math.js';
+
+const G = (W, p) => W.group({ pos: p.pos || [0, 0, 0], rot: [0, p.rotY || 0, 0], scale: p.scale ?? 1, id: p.id, layer: p.layer, parent: p.parent });
+
+/** Ruangan interior: lantai + 3 dinding (+ dinding depan opsional) + plint. Mengembalikan {group, floor, back, left, right}. */
+export function room(W, p = {}) {
+  const w = p.w ?? 8, d = p.d ?? 7, h = p.h ?? 3;
+  const floorCol = p.floor || '#e9dcc0', wallCol = p.wall || '#f3ead6';
+  const stripes = p.stripes ?? true;
+  const wallTex = (ctx, t, o, Wd, Hd) => {
+    ctx.fillStyle = o.params.color; ctx.fillRect(0, 0, Wd, Hd);
+    if (stripes) { ctx.fillStyle = shade(o.params.color, 0.94); const n = 26; for (let i = 0; i < n; i += 2) ctx.fillRect((i / n) * Wd, 0, Wd / n * 0.35, Hd); }
+    ctx.fillStyle = shade(o.params.color, 0.82); ctx.fillRect(0, Hd * 0.93, Wd, Hd * 0.07); // plint
+  };
+  const floorTex = p.floorTexture || ((ctx, t, o, Wd, Hd) => {
+    ctx.fillStyle = floorCol; ctx.fillRect(0, 0, Wd, Hd);
+    if (p.floorStyle === 'wood') { ctx.strokeStyle = shade(floorCol, 0.85); ctx.lineWidth = 2; for (let i = 0; i < 14; i++) { ctx.beginPath(); ctx.moveTo(0, (i / 14) * Hd); ctx.lineTo(Wd, (i / 14) * Hd); ctx.stroke(); } }
+    else { for (let i = 0; i < 900; i++) { const x = (Math.sin(i * 91.3) * 0.5 + 0.5) * Wd, y = (Math.sin(i * 47.7) * 0.5 + 0.5) * Hd; ctx.fillStyle = `rgba(160,120,60,${0.04 + (i % 5) * 0.012})`; ctx.fillRect(x, y, 3, 3); } }
+    if (p.rug) { ctx.strokeStyle = p.rug; ctx.lineWidth = Wd * 0.012; ctx.strokeRect(Wd * 0.18, Hd * 0.2, Wd * 0.64, Hd * 0.6); }
+  });
+  const g = G(W, p);
+  const floor = p.checker
+    ? W.plane({ size: [w, d], parent: g, checker: p.checker, checkerN: p.checkerN || 10 })
+    : W.plane({ size: [w, d], parent: g, color: floorCol, seg: 4, texture: floorTex, texRes: 512 });
+  const mk = (from, to, id) => W.wall({ from, to, h, parent: g, color: wallCol, seg: 2, texture: wallTex, texRes: 512, outline: true, id: p.id ? `${p.id}_${id}` : undefined });
+  const back = mk([-w / 2, -d / 2], [w / 2, -d / 2], 'back');
+  const left = mk([-w / 2, d / 2], [-w / 2, -d / 2], 'left');
+  const right = mk([w / 2, -d / 2], [w / 2, d / 2], 'right');
+  let ceiling = null;
+  if (p.ceiling) ceiling = W.plane({ size: [w, d], parent: g, pos: [0, h, 0], color: shade(wallCol, 1.04) });
+  return { group: g, floor, back, left, right, ceiling, w, d, h };
+}
+
+/** Jendela/pintu/poster sebagai decal pada dinding. x = posisi sepanjang dinding (0 = tengah), y = tinggi dasar. */
+export function wallDecal(W, wall, p = {}) {
+  return W.sprite({ mode: 'fixed', parent: wall, decal: true, pos: [p.x ?? 0, p.y ?? 1, 0.015], size: p.size || [1, 1], draw: p.draw, texRes: p.texRes || 384, texStatic: p.static ?? true, decalOrder: p.order || 0 });
+}
+
+export function windowOn(W, wall, p = {}) {
+  const [w, h] = p.size || [1.4, 1.3];
+  const sky = p.sky || ['#7ec4ff', '#d6efff'], frame = p.frame || '#ffffff';
+  return wallDecal(W, wall, {
+    ...p, size: [w, h], static: !p.animated,
+    draw: (ctx, t) => {
+      const g = ctx.createLinearGradient(0, -h, 0, 0); g.addColorStop(0, sky[0]); g.addColorStop(1, sky[1]);
+      ctx.fillStyle = g; ctx.fillRect(-w / 2, -h, w, h);
+      if (p.moon) { ctx.fillStyle = '#fff7d6'; ctx.beginPath(); ctx.arc(-w * 0.2, -h * 0.65, h * 0.12, 0, 7); ctx.fill(); }
+      if (p.scene) p.scene(ctx, w, h, t);
+      ctx.strokeStyle = frame; ctx.lineWidth = 0.07; ctx.strokeRect(-w / 2, -h, w, h);
+      ctx.lineWidth = 0.04; ctx.beginPath(); ctx.moveTo(0, -h); ctx.lineTo(0, 0); ctx.moveTo(-w / 2, -h / 2); ctx.lineTo(w / 2, -h / 2); ctx.stroke();
+      ctx.strokeStyle = '#1b1b22'; ctx.lineWidth = 0.02; ctx.strokeRect(-w / 2 - 0.035, -h - 0.035, w + 0.07, h + 0.07);
+      if (p.curtain) { ctx.fillStyle = p.curtain; ctx.fillRect(-w / 2 - 0.2, -h - 0.1, 0.28, h + 0.2); ctx.fillRect(w / 2 - 0.08, -h - 0.1, 0.28, h + 0.2); }
+    },
+  });
+}
+
+export function doorOn(W, wall, p = {}) {
+  const [w, h] = p.size || [0.95, 2.1];
+  const col = p.color || '#3b6fb6';
+  return wallDecal(W, wall, {
+    ...p, y: 0, size: [w + 0.2, h + 0.1],
+    draw: (ctx) => {
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(-w / 2 - 0.1, -h - 0.1, w + 0.2, h + 0.1);
+      ctx.fillStyle = col; ctx.fillRect(-w / 2, -h, w, h);
+      ctx.strokeStyle = shade(col, 0.7); ctx.lineWidth = 0.03;
+      ctx.strokeRect(-w / 2 + 0.12, -h + 0.15, w - 0.24, h * 0.38); ctx.strokeRect(-w / 2 + 0.12, -h * 0.5, w - 0.24, h * 0.38);
+      ctx.fillStyle = '#e8c547'; ctx.beginPath(); ctx.arc(w / 2 - 0.13, -h * 0.48, 0.045, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#1b1b22'; ctx.lineWidth = 0.02; ctx.strokeRect(-w / 2, -h, w, h);
+    },
+  });
+}
+
+export function frameOn(W, wall, p = {}) {
+  const [w, h] = p.size || [0.5, 0.6];
+  return wallDecal(W, wall, { ...p, size: [w, h], draw: (ctx, t) => {
+    ctx.fillStyle = p.frame || '#2b2b33'; ctx.fillRect(-w / 2, -h, w, h);
+    ctx.fillStyle = p.bg || '#bfe3ff'; ctx.fillRect(-w / 2 + 0.05, -h + 0.05, w - 0.1, h - 0.1);
+    if (p.art) p.art(ctx, w - 0.1, h - 0.1); else { ctx.fillStyle = p.accent || '#f29b38'; ctx.beginPath(); ctx.arc(0, -h / 2, Math.min(w, h) * 0.2, 0, 7); ctx.fill(); }
+  } });
+}
+
+export function couch(W, p = {}) {
+  const c = p.color || '#c8323a', g = G(W, p), w = p.w ?? 2.2;
+  W.box({ parent: g, size: [w, 0.42, 0.9], pos: [0, 0.08, 0], color: c });
+  W.box({ parent: g, size: [w, 0.55, 0.22], pos: [0, 0.45, -0.34], color: shade(c, 0.92) });
+  W.box({ parent: g, size: [0.24, 0.32, 0.9], pos: [-w / 2 + 0.12, 0.5, 0], color: c });
+  W.box({ parent: g, size: [0.24, 0.32, 0.9], pos: [w / 2 - 0.12, 0.5, 0], color: c });
+  for (let i = 0; i < 2; i++) W.box({ parent: g, size: [w / 2 - 0.28, 0.1, 0.62], pos: [(i ? 1 : -1) * (w / 4 - 0.07), 0.5, 0.08], color: shade(c, 1.08) });
+  for (const x of [-w / 2 + 0.15, w / 2 - 0.15]) for (const z of [-0.33, 0.33]) W.cylinder({ parent: g, r: 0.05, rTop: 0.035, h: 0.08, pos: [x, 0, z], color: '#3a2a20', sides: 8, castShadow: false });
+  return g;
+}
+
+export function table(W, p = {}) {
+  const c = p.color || '#a8703f', g = G(W, p), [w, h, d] = p.size || [1.2, 0.75, 0.7];
+  W.box({ parent: g, size: [w, 0.06, d], pos: [0, h - 0.06, 0], color: c });
+  for (const x of [-w / 2 + 0.07, w / 2 - 0.07]) for (const z of [-d / 2 + 0.07, d / 2 - 0.07]) W.box({ parent: g, size: [0.06, h - 0.06, 0.06], pos: [x, 0, z], color: shade(c, 0.8) });
+  return g;
+}
+
+export function chair(W, p = {}) {
+  const c = p.color || '#7a4b2a', g = G(W, p);
+  W.box({ parent: g, size: [0.45, 0.05, 0.45], pos: [0, 0.45, 0], color: c });
+  W.box({ parent: g, size: [0.45, 0.5, 0.05], pos: [0, 0.5, -0.2], color: c });
+  for (const x of [-0.19, 0.19]) for (const z of [-0.19, 0.19]) W.box({ parent: g, size: [0.04, 0.45, 0.04], pos: [x, 0, z], color: shade(c, 0.8) });
+  return g;
+}
+
+export function lamp(W, p = {}) {
+  const g = G(W, p), c = p.color || '#8fd0c8', h = p.h ?? 1.6;
+  W.cylinder({ parent: g, r: 0.18, h: 0.04, pos: [0, 0, 0], color: '#333' });
+  W.cylinder({ parent: g, r: 0.025, h, pos: [0, 0, 0], color: '#333', sides: 6 });
+  W.cylinder({ parent: g, r: 0.28, rTop: 0.16, h: 0.3, pos: [0, h - 0.05, 0], color: c, emissive: !!p.on });
+  if (p.on) W.light({ parent: g, pos: [0, h, 0], color: p.lightColor || '#ffe2a0', radius: 1.6, intensity: 0.7 });
+  return g;
+}
+
+export function fridge(W, p = {}) {
+  const g = G(W, p), c = p.color || '#cfe9ef';
+  W.box({ parent: g, size: [0.8, 1.85, 0.7], pos: [0, 0, 0], color: c });
+  W.box({ parent: g, size: [0.04, 0.5, 0.04], pos: [0.3, 1.15, 0.37], color: '#888' });
+  W.box({ parent: g, size: [0.04, 0.35, 0.04], pos: [0.3, 0.55, 0.37], color: '#888' });
+  W.box({ parent: g, size: [0.78, 0.02, 0.02], pos: [0, 0.95, 0.36], color: '#9ab', outline: false });
+  return g;
+}
+
+export function bed(W, p = {}) {
+  const g = G(W, p), c = p.color || '#5b7fd6', w = p.w ?? 1.6, l = p.l ?? 2.1;
+  W.box({ parent: g, size: [w, 0.35, l], pos: [0, 0, 0], color: '#8a5a35' });
+  W.box({ parent: g, size: [w - 0.06, 0.18, l - 0.1], pos: [0, 0.35, 0.03], color: '#ffffff' });
+  W.box({ parent: g, size: [w - 0.02, 0.2, l * 0.62], pos: [0, 0.4, l * 0.18], color: c });
+  W.box({ parent: g, size: [w, 0.9, 0.1], pos: [0, 0, -l / 2], color: '#8a5a35' });
+  W.box({ parent: g, size: [w * 0.38, 0.12, 0.35], pos: [-w * 0.22, 0.53, -l / 2 + 0.3], color: '#f4f4f4' });
+  W.box({ parent: g, size: [w * 0.38, 0.12, 0.35], pos: [w * 0.22, 0.53, -l / 2 + 0.3], color: '#f4f4f4' });
+  return g;
+}
+
+export function crate(W, p = {}) {
+  const g = G(W, p), s = p.s ?? 0.6;
+  W.box({ parent: g, size: [s, s, s], color: p.color || '#c99a5b' });
+  return g;
+}
+
+export function tree(W, p = {}) {
+  const g = G(W, p), h = p.h ?? 3, c = p.color || '#4fae4a';
+  W.cylinder({ parent: g, r: 0.15, rTop: 0.09, h: h * 0.55, color: '#6e4426', sides: 10, mat: 'wood' });
+  // tajuk = beberapa gumpalan daun (Blender: dedaunan bertekstur) — siluet tidak bulat sempurna
+  const blobs = [[0, 0.62, 0, 0.3], [0.16, 0.8, 0.06, 0.22], [-0.15, 0.74, -0.05, 0.22], [0.02, 0.9, -0.1, 0.18], [-0.05, 0.56, 0.14, 0.2]];
+  blobs.forEach(([x, y, z, r], i) => W.sphere({ parent: g, r: h * r, pos: [h * x, h * y, h * z], color: shade(c, [1, 1.12, 0.9, 1.05, 0.95][i]), wSeg: 12, hSeg: 8, mat: 'foliage' }));
+  return g;
+}
+
+export function bush(W, p = {}) {
+  const g = G(W, p), c = p.color || '#4f9e46';
+  W.sphere({ parent: g, r: 0.45, pos: [0, 0.3, 0], color: c, wSeg: 10, hSeg: 6 });
+  W.sphere({ parent: g, r: 0.35, pos: [0.4, 0.25, 0.05], color: shade(c, 1.1), wSeg: 10, hSeg: 6 });
+  return g;
+}
+
+/** Rumah eksterior sederhana (dinding + atap pelana + pintu + jendela). */
+export function house(W, p = {}) {
+  const g = G(W, p), w = p.w ?? 5, d = p.d ?? 4, h = p.h ?? 3, c = p.color || '#8ccfd0', roof = p.roof || '#c8504a';
+  const body = W.box({ parent: g, size: [w, h, d], color: c });
+  const r = W.mesh({ parent: g, color: roof, doubleSided: true, mesh: {
+    verts: [[-w / 2 - 0.3, h, -d / 2 - 0.3], [w / 2 + 0.3, h, -d / 2 - 0.3], [w / 2 + 0.3, h, d / 2 + 0.3], [-w / 2 - 0.3, h, d / 2 + 0.3], [-w / 2 - 0.3, h + 1.4, 0], [w / 2 + 0.3, h + 1.4, 0]],
+    faces: [{ idx: [3, 2, 5, 4] }, { idx: [1, 0, 4, 5] }, { idx: [0, 3, 4], color: c }, { idx: [2, 1, 5], color: c }],
+  } });
+  // pintu & jendela di sisi depan sebagai box tipis
+  W.box({ parent: g, size: [0.95, 2.05, 0.06], pos: [p.doorX ?? 0, 0, d / 2 + 0.03], color: p.door || '#d8433b' });
+  for (const x of [-w * 0.3, w * 0.3]) W.box({ parent: g, size: [1, 1, 0.05], pos: [x, 1.1, d / 2 + 0.03], color: '#bfe6ff' });
+  return { group: g, body, roof: r };
+}
+
+/** Tanah luar + bukit latar (low-poly) */
+export function ground(W, p = {}) {
+  const s = p.size ?? 80;
+  const g = W.plane({ size: [s, s], color: p.color || '#7cc45a', seg: p.seg || 6, outline: false });
+  if (p.hills !== false) {
+    const hc = p.hillColor || '#5fae55';
+    for (let i = 0; i < (p.hillCount || 7); i++) {
+      const a = (i / (p.hillCount || 7)) * Math.PI * 2 + 0.3, R = s * 0.42;
+      W.sphere({ r: 6 + (i % 3) * 3, pos: [Math.cos(a) * R, -3, Math.sin(a) * R], scale: [1.6, 0.7, 1.2], color: i % 2 ? hc : shade(hc, 1.12), outline: false, castShadow: false, wSeg: 10, hSeg: 6, layer: 0 });
+    }
+  }
+  return g;
+}
+
+/** Awan billboard */
+export function cloud(W, p = {}) {
+  const s = p.s ?? 3;
+  // kind:'cloud' → di Blender dibangun sebagai awan 3D bervolume (lembut, kena cahaya matahari)
+  return W.sprite({ kind: 'cloud', seed: p.seed ?? Math.round(((p.pos?.[0] ?? 0) * 7.3 + (p.pos?.[2] ?? 0) * 3.1) * 10), color: p.color || '#ffffff', pos: p.pos || [0, 12, -30], size: [s * 2, s], anchor: 'center', layer: 0, fog: false, draw: (ctx) => {
+    ctx.fillStyle = p.color || '#ffffff';
+    for (const [x, y, r] of [[-0.6, 0, 0.45], [0, -0.2, 0.6], [0.6, 0, 0.42], [0.2, 0.15, 0.4], [-0.25, 0.15, 0.4]]) { ctx.beginPath(); ctx.arc(x * s, y * s, r * s, 0, 7); ctx.fill(); }
+  } });
+}
+
+/** Label/teks di dunia 3D (papan nama, tanda). */
+export function sign(W, p = {}) {
+  const [w, h] = p.size || [1.2, 0.5];
+  return W.sprite({ mode: p.billboard ? undefined : 'fixed', pos: p.pos, rot: [0, p.rotY || 0, 0], size: [w, h], parent: p.parent, anchor: 'bottom', draw: (ctx) => {
+    ctx.fillStyle = p.bg || '#ffffff'; ctx.fillRect(-w / 2, -h, w, h);
+    ctx.strokeStyle = '#1b1b22'; ctx.lineWidth = 0.03; ctx.strokeRect(-w / 2, -h, w, h);
+    ctx.fillStyle = p.color || '#d22'; ctx.font = `bold ${h * 0.5}px Poppins, Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.text || 'SALE', 0, -h / 2);
+  } });
+}
+
+// ---------------------------------------------------------------- kendaraan & lampu
+// Hint `mat` (cat mobil, krom, kaca, karet, logam) dipakai backend Blender untuk material PBR semi-realistis;
+// Three.js & Lite3D mengabaikannya (tetap memakai warna), jadi prefab ini aman di semua backend.
+
+/** Prisma dari profil samping [[x,y],...] (berlawanan jarum jam dilihat dari +Z) setebal w di sumbu Z. */
+function profilePrism(points, w) {
+  const n = points.length, verts = [], faces = [];
+  for (const [x, y] of points) verts.push([x, y, w / 2], [x, y, -w / 2]);
+  for (let i = 0; i < n; i++) { const a = i * 2, b = ((i + 1) % n) * 2; faces.push({ idx: [a, a + 1, b + 1, b] }); }
+  faces.push({ idx: points.map((_, i) => i * 2) });
+  faces.push({ idx: points.map((_, i) => i * 2 + 1).reverse() });
+  return { verts, faces };
+}
+
+/** Silinder dari titik a ke b (kabel, pipa, rel, tiang miring). */
+export function tube(W, a, b, p = {}) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d) || 1e-6;
+  const pitch = (Math.acos(Math.max(-1, Math.min(1, d[1] / L))) * 180) / Math.PI, yaw = (Math.atan2(d[0], d[2]) * 180) / Math.PI;
+  return W.cylinder({ pos: a, rot: [pitch, yaw, 0], r: p.r ?? 0.02, h: L, sides: p.sides || 8, color: p.color || '#2a2a2a', mat: p.mat, parent: p.parent, castShadow: p.castShadow ?? true, glow: p.glow, emissive: p.emissive });
+}
+
+/** Mobil sedan (panjang di sumbu X, depan = +X). Opsi: color, rotY, scale. Return {group, body}. */
+export function car(W, p = {}) {
+  const g = G(W, p), col = p.color || '#c0272d';
+  const body = W.mesh({ parent: g, mesh: profilePrism([[-2.1, 0.3], [2.1, 0.3], [2.18, 0.56], [2.06, 0.8], [0.95, 0.9], [-1.6, 0.92], [-2.12, 0.84], [-2.18, 0.56]], 1.78), color: col, mat: 'carpaint' });
+  W.mesh({ parent: g, mesh: profilePrism([[-1.5, 0.9], [0.9, 0.9], [0.22, 1.38], [-1.08, 1.4]], 1.56), color: '#1b2229', mat: 'tinted' });
+  W.box({ parent: g, pos: [-0.43, 1.385, 0], size: [1.32, 0.04, 1.5], color: col, mat: 'carpaint' });           // atap
+  for (const z of [-0.79, 0.79]) W.box({ parent: g, pos: [-0.3, 0.88, z], size: [2.3, 0.05, 0.04], color: '#c9ced6', mat: 'chrome' }); // list jendela
+  W.box({ parent: g, pos: [2.2, 0.3, 0], size: [0.1, 0.16, 1.7], color: '#c9ced6', mat: 'chrome' });             // bumper
+  W.box({ parent: g, pos: [-2.2, 0.3, 0], size: [0.1, 0.16, 1.7], color: '#c9ced6', mat: 'chrome' });
+  W.box({ parent: g, pos: [2.17, 0.5, 0], size: [0.04, 0.16, 0.7], color: '#15171a', mat: 'plastic' });         // gril
+  for (const z of [-0.62, 0.62]) {
+    W.box({ parent: g, pos: [2.15, 0.6, z], size: [0.06, 0.12, 0.3], color: '#fff6dc', emissive: true, glow: p.lights === false ? 1 : 6 }); // lampu depan
+    W.box({ parent: g, pos: [-2.16, 0.62, z], size: [0.05, 0.1, 0.3], color: '#d4141c', emissive: true, glow: 3 });                         // lampu belakang
+    W.box({ parent: g, pos: [0.75, 0.95, z * 1.5], size: [0.12, 0.09, 0.08], color: col, mat: 'carpaint' });                              // spion
+  }
+  for (const x of [-1.35, 1.35]) for (const z of [-0.8, 0.8]) {
+    W.cylinder({ parent: g, pos: [x, 0.34, z], rot: [90, 0, 0], anchor: 'center', r: 0.34, h: 0.24, sides: 24, color: '#18191b', mat: 'rubber' });
+    W.cylinder({ parent: g, pos: [x, 0.34, z * 1.02], rot: [90, 0, 0], anchor: 'center', r: 0.2, h: 0.24, sides: 20, color: '#cfd3da', mat: 'chrome' });
+  }
+  return { group: g, body };
+}
+
+/** Lampu hias bergantung (tali melengkung + bohlam berpendar). from/to = [x,y,z]. */
+export function stringLights(W, p = {}) {
+  const a = p.from || [-3, 3, 0], b = p.to || [3, 3, 0], n = p.n || 14, sag = p.sag ?? 0.35;
+  const colors = p.colors || ['#ffd66b', '#ff5d5d', '#6bd0ff', '#7dff8a', '#ffa64d'];
+  const pt = (u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - sag * 4 * u * (1 - u), a[2] + (b[2] - a[2]) * u];
+  const seg = Math.max(8, n);
+  for (let i = 0; i < seg; i++) tube(W, pt(i / seg), pt((i + 1) / seg), { r: 0.008, color: '#1a1a1a', sides: 5, castShadow: false, parent: p.parent });
+  const bulbs = [];
+  for (let i = 1; i < n; i++) {
+    const q = pt(i / n), c = colors[i % colors.length];
+    bulbs.push(W.sphere({ pos: [q[0], q[1] - 0.05, q[2]], r: 0.045, wSeg: 10, hSeg: 7, color: c, emissive: true, glow: p.glow ?? 8, castShadow: false, parent: p.parent }));
+    if (p.lights !== false && i % (p.lightEvery || 4) === 0) W.light({ pos: [q[0], q[1] - 0.1, q[2]], color: c, radius: 1.2, intensity: 0.5, parent: p.parent });
+  }
+  return bulbs;
+}
+
+/** Tiang lampu jalan (logam) dengan lampu menyala opsional. */
+export function lampPost(W, p = {}) {
+  const g = G(W, p), h = p.h ?? 3.2;
+  W.cylinder({ parent: g, r: 0.07, rTop: 0.05, h, sides: 12, color: p.color || '#2b2f36', mat: 'steel' });
+  W.box({ parent: g, pos: [0.3, h, 0], size: [0.7, 0.06, 0.08], color: p.color || '#2b2f36', mat: 'steel' });
+  W.box({ parent: g, pos: [0.6, h - 0.12, 0], size: [0.3, 0.1, 0.22], color: '#fff4d6', emissive: p.on !== false, glow: p.on !== false ? 5 : 0 });
+  if (p.on !== false) W.light({ parent: g, pos: [0.6, h - 0.3, 0], color: p.lightColor || '#ffd79a', radius: 3, intensity: 0.9 });
+  return g;
+}

@@ -1,0 +1,61 @@
+name: Build & test skill
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ["22", "24"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: FFmpeg (apt Ubuntu resmi)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Dependensi Node (registry npm resmi via pnpm)
+        working-directory: skills/stickman-skill
+        run: pnpm install --frozen-lockfile
+      - name: Chromium (installer resmi Playwright)
+        working-directory: skills/stickman-skill
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Vendor Babylon.js → engine/vendor
+        working-directory: skills/stickman-skill
+        run: node scripts/vendor.ts
+      - name: Self-test (2D, Lite3D, Babylon.js, audio, MP4)
+        run: node skills/stickman-skill/scripts/sa.ts selftest --babylon --keep selftest-output
+      - name: Build paket .skill (+ .zip cadangan) untuk Claude.ai
+        run: node build_skill_zip.ts --require-babylon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stickman-skill-skill-${{ matrix.node-version }}
+          path: |
+            dist/stickman-skill.skill
+            dist/stickman-skill.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-output-node${{ matrix.node-version }}
+          path: selftest-output/**/exports/*.mp4
+      - name: Lampirkan .skill & .zip ke Release
+        if: github.event_name == 'release' && matrix.node-version == '24'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/stickman-skill.skill dist/stickman-skill.zip --clobber

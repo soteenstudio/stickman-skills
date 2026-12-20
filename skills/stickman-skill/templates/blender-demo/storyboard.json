@@ -1,0 +1,32 @@
+{
+ "title": "demo_blender",
+ "fps": 30,
+ "aspect": "9:16",
+ "resolution": "1080p",
+ "audio": "audio/narration.mp3",
+ "backend3d": "blender",
+ "mode": "3d",
+ "defaultTransition": {
+  "type": "whip",
+  "dur": 0.3,
+  "dir": "left"
+ },
+ "captionStyle": {},
+ "grade": {
+  "vignette": 0.18
+ },
+ "scenes": [
+  {
+   "id": "s01",
+   "startWord": 0
+  },
+  {
+   "id": "s02",
+   "start": 3.6
+  },
+  {
+   "id": "s03",
+   "start": 7.2
+  }
+ ]
+}

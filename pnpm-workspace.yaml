@@ -1,0 +1,9 @@
+packages:
+  - skills/stickman-skill
+
+# pnpm ≥12: izinkan build script resmi dari registry npm
+# (esbuild → binary native; playwright → unduhan Chromium resmi Playwright)
+allowBuilds:
+  esbuild: true
+  playwright: true
+  playwright-core: true

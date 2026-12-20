@@ -1,0 +1,4 @@
+# Diinstal dari PyPI resmi (https://pypi.org) — utamakan venv di dalam folder skill (.venv)
+playwright>=1.40
+pillow>=10.0
+numpy>=1.24

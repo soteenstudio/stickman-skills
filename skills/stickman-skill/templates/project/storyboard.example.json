@@ -1,0 +1,15 @@
+{
+  "title": "judul_video",
+  "fps": 30, "aspect": "9:16", "resolution": "1080p",
+  "audio": "audio/narration.mp3",
+  "timingSource": "transcript",
+  "backend3d": "babylon", "mode": "3d",
+  "defaultTransition": { "type": "whip", "dur": 0.35, "dir": "left" },
+  "captionStyle": { "y": 0.70 },
+  "grade": { "vignette": 0.22 },
+  "scenes": [
+    { "id": "s01", "startWord": 0, "notes": "HOOK — aksi aneh yang memancing pertanyaan" },
+    { "id": "s02", "startAt": "the whole court", "transition": { "type": "zoom", "dur": 0.4 } },
+    { "id": "s03", "startWord": 24 }
+  ]
+}

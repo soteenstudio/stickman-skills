@@ -1,0 +1,88 @@
+// Engine 2D berbasis Canvas: layer parallax + kamera 2D (pan/zoom/rotate) + karakter yang sama dengan engine 3D.
+// Satuan dunia = piksel pada referensi lebar 1080 (otomatis diskalakan ke resolusi render).
+import { lerp, lerpAngle, fbm1, clamp, deg } from '../core/math.js';
+import { getEase } from '../core/easing.js';
+import { drawStickman, charView } from '../character/stickman.js';
+import { createCharacter } from '../character/controller.js';
+
+export function createStage2D(opts = {}) {
+  const st = {
+    refW: opts.refW || 1080,
+    layers: [],
+    bg: opts.bg || ['#bfe3ff', '#fff4dc'],
+    updaters: [],
+    shadow: opts.shadow ?? 0.18,
+  };
+
+  /** Layer parallax: parallax 0 = menempel layar (latar jauh), 1 = dunia normal, >1 = foreground. */
+  st.layer = (p = {}) => {
+    const L = { parallax: p.parallax ?? 1, items: [], id: p.id, blur: p.blur || 0, opacity: p.opacity ?? 1 };
+    L.add = (item) => { L.items.push(item); if (item.update) st.updaters.push(item); return item; };
+    /** draw(ctx, t) dalam koordinat dunia */
+    L.draw = (fn, extra = {}) => L.add({ kind: 'draw', fn, z: extra.z || 0, update: extra.update });
+    L.character = (o = {}) => {
+      const ch = createCharacter({ height: 420, ...o });
+      L.add({ kind: 'char', ch, z: o.z || 0 });
+      return ch;
+    };
+    st.layers.push(L); st.layers.sort((a, b) => a.parallax - b.parallax);
+    return L;
+  };
+
+  // ---- kamera 2D ----
+  const cam = { keys: [], handheld: { amp: 6, rot: 0.25, freq: 0.3, ...(opts.handheld || {}) }, shakes: [] };
+  cam.shot = (t, s) => { cam.keys.push({ t, ease: 'camera', x: 0, y: 0, zoom: 1, rot: 0, ...s }); cam.keys.sort((a, b) => a.t - b.t); return cam; };
+  cam.hold = (t, dur) => { const k = [...cam.keys].reverse().find((k) => k.t <= t); if (k) cam.keys.push({ ...k, t: t + dur, ease: 'linear' }); cam.keys.sort((a, b) => a.t - b.t); return cam; };
+  cam.shake = (t0, dur = 0.4, amp = 18, freq = 30) => { cam.shakes.push({ t0, dur, amp, freq }); return cam; };
+  cam.sample = (t) => {
+    const ks = cam.keys;
+    let c = { x: 0, y: 0, zoom: 1, rot: 0 };
+    if (ks.length) {
+      if (t <= ks[0].t) c = { ...ks[0] };
+      else if (t >= ks[ks.length - 1].t) c = { ...ks[ks.length - 1] };
+      else {
+        let i = 0; while (ks[i + 1].t < t) i++;
+        const a = ks[i], b = ks[i + 1], u = getEase(b.ease)(clamp((t - a.t) / (b.t - a.t)));
+        c = { x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), zoom: Math.exp(lerp(Math.log(a.zoom), Math.log(b.zoom), u)), rot: lerpAngle(a.rot, b.rot, u) };
+      }
+    }
+    const h = cam.handheld;
+    if (h && h.amp) { c.x += fbm1(t * h.freq, 11) * h.amp; c.y += fbm1(t * h.freq, 12) * h.amp; c.rot += fbm1(t * h.freq, 13) * h.rot; }
+    for (const s of cam.shakes) if (t >= s.t0 && t <= s.t0 + s.dur) { const k = (1 - (t - s.t0) / s.dur) ** 2 * s.amp; c.x += Math.sin((t - s.t0) * s.freq) * k; c.y += Math.cos((t - s.t0) * s.freq * 1.2) * k; }
+    return c;
+  };
+  st.camera = cam;
+
+  st.render = (ctx, W, H, t) => {
+    for (const u of st.updaters) u.update(t, u);
+    const k = W / st.refW;
+    if (typeof st.bg === 'function') st.bg(ctx, W, H, t);
+    else { const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, st.bg[0]); g.addColorStop(1, st.bg[1]); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+    const c = cam.sample(t);
+    for (const L of st.layers) {
+      ctx.save();
+      ctx.globalAlpha = L.opacity;
+      if (L.blur) ctx.filter = `blur(${L.blur * k}px)`;
+      const z = Math.pow(c.zoom, L.parallax);
+      ctx.translate(W / 2, H / 2);
+      ctx.rotate(deg(c.rot) * L.parallax);
+      ctx.scale(z * k, z * k);
+      ctx.translate(-c.x * L.parallax, -c.y * L.parallax);
+      const items = [...L.items].sort((a, b) => (a.z || 0) - (b.z || 0));
+      for (const it of items) {
+        if (it.kind === 'draw') { ctx.save(); it.fn(ctx, t); ctx.restore(); }
+        else if (it.kind === 'char') {
+          const s = it.ch.state(t);
+          if (!s.visible) continue;
+          const yaw = deg(s.yaw || 0), side = Math.sin(yaw), front = Math.cos(yaw);
+          const size = it.ch.height * (s.scale || 1);
+          if (it.ch.shadow && st.shadow) { ctx.fillStyle = `rgba(0,0,0,${st.shadow})`; ctx.beginPath(); ctx.ellipse(s.pos[0], s.pos[1], size * 0.2, size * 0.045, 0, 0, Math.PI * 2); ctx.fill(); }
+          const j = drawStickman(ctx, s.pos[0], s.pos[1], size, { ...s, ...charView(front, side, it.ch.facing) });
+          if (it.ch.extra) it.ch.extra(ctx, j, t, size);
+        }
+      }
+      ctx.restore();
+    }
+  };
+  return st;
+}
