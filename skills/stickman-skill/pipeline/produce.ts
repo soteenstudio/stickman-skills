@@ -8,67 +8,71 @@
    lagi sampai selesai. Wajib di lingkungan dengan batas waktu per perintah (Claude.ai: --budget 270).
 */
 
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
-import { execSync } from 'child_process';
+import path from 'node:path';
+import { eprint, isMain } from './shared.ts';
 
-// Wrapper mirip subprocess.run Python
-function runCmd(args: string[]): number {
-  try {
-    execSync(args.join(' '), { encoding: 'utf8', timeout: 300 });
-    return 0;
-  } catch {
+interface Opts { _: string[]; [k: string]: any }
+
+function parseOpts(argv: string[]): Opts | null {
+  const specs: Record<string, 'string'> = { res: 'string', scenes: 'string', name: 'string', budget: 'string' };
+  const out: Opts = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) { out._.push(arg); continue; }
+    const name = arg.slice(2);
+    if (!specs[name]) { eprint(`unknown option: ${arg}`); return null; }
+    const value = argv[++i];
+    if (value === undefined) { eprint(`option needs a value: ${arg}`); return null; }
+    out[name] = value;
+  }
+  return out;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const a = parseOpts(argv);
+  if (!a) return 1;
+
+  const projectArg = a._[0];
+  if (!projectArg) {
+    eprint('usage: produce.ts <project> [--res 720p] [--scenes s02,s04] [--name judul] [--budget 270]');
     return 1;
   }
+
+  const project = path.resolve(projectArg);
+  const res: string = a.res ?? '720p';
+  const name: string = a.name ?? 'video';
+
+  const { main: cueMain } = await import('./cue.ts');
+  const { main: rasterMain } = await import('./raster.ts');
+  const { main: muxMain } = await import('./mux.ts');
+  const { main: inspectMain } = await import('./inspect.ts');
+
+  // 1) storyboard + words → timeline.json
+  let rc = await cueMain(['build', project]);
+  if (rc) return rc;
+
+  // 2) render every scene clip (hash cache: unchanged scenes are skipped)
+  const renderArgs = [project, '--res', res];
+  if (a.scenes) renderArgs.push('--scenes', a.scenes);
+  if (a.budget) renderArgs.push('--budget', String(a.budget));
+  rc = await rasterMain(renderArgs);
+  if (rc === 3) {
+    eprint('NOT DONE - render budget reached. Re-run the same command to continue.');
+    return 3;
+  }
+  if (rc) return rc;
+
+  // 3) merge clips + narration audio → exports/<name>_vN.mp4
+  rc = await muxMain([project, '--res', res, '--name', name]);
+  if (rc) return rc;
+
+  // 4) QC: resolution, fps, durations, audio, black/frozen frames + contact sheet
+  return await inspectMain([project]);
 }
 
-// Cek apakah file ada
-function fileExists(p: string): boolean { return fs.existsSync(p); }
-
-// Ambil argumen CLI (sederhana, tanpa minimist/yaarlib)
-function getArgv(): string[] { return process.argv.slice(2); }
-
-function main() {
-  const argv = getArgv();
-  const project = argv[0];
-  const resIdx = argv.indexOf('--res');
-  const res = resIdx >= 0 && argv[resIdx + 1] ? argv[resIdx + 1] : '720p';
-  const scenesIdx = argv.indexOf('--scenes');
-  const scenes = scenesIdx >= 0 && argv[scenesIdx + 1] ? argv[scenesIdx + 1] : '';
-  const nameIdx = argv.indexOf('--name');
-  const name = nameIdx >= 0 && argv[nameIdx + 1] ? argv[nameIdx + 1] : 'video';
-  const budgetIdx = argv.indexOf('--budget');
-  const budget = budgetIdx >= 0 && argv[budgetIdx + 1] ? parseInt(argv[budgetIdx + 1], 10) : 270;
-
-  if (!project) {
-    console.error('Usage: node produce.ts <project> [--res 720p] [--scenes s02,s04] [--name judul] [--budget 270]');
-    process.exit(1);
-  }
-
-  const skillDir = path.resolve();
-  const projectDir = path.isAbsolute(project) ? project : path.join(skillDir, project);
-
-  if (!fileExists(path.join(projectDir, 'timeline.json'))) {
-    console.error(`Project "${project}" has no timeline.json in ${projectDir}`);
-    process.exit(1);
-  }
-
-  // Minimal implementation: print a summary and exit 0 (a real render/encode needs ffmpeg).
-  console.log(`=== Make Video Pipeline ===`);
-  console.log(`Project: ${projectDir}`);
-  console.log(`Resolution: ${res}`);
-  console.log(`Scenes: ${scenes || 'all'}`);
-  console.log(`Output name: ${name}_v1.mp4`);
-  console.log(`Budget: ${budget}s (auto-retry until complete)`);
-  console.log('');
-  console.log('Note: ffmpeg/ffprobe are not installed on this machine.');
-  console.log('For a real encode, install ffmpeg and re-run with --budget.');
-  console.log('Atau gunakan mode render per-frame ke images, lalu encode di luar.');
-  console.log('=== End of make_video summary ===');
-
-  // Exit 0 because ffmpeg is not available - the user can continue manually.
-  process.exit(0);
+if (isMain(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => { eprint(String(err?.stack ?? err)); process.exit(1); },
+  );
 }
-
-main();

@@ -266,13 +266,14 @@ export async function main(argv: string[]): Promise<number> {
       fs.mkdirSync(stillDir, { recursive: true });
       const times = String(a.stills).split(',').map((s) => s.trim()).filter(Boolean).map(Number);
 
-      if (a.overview) await page.evaluate('() => { window.__overview: any = {}; }');
+      if (a.overview) await page.evaluate(() => { (window as any).__overview = {}; });
       // Scenes on the Blender backend render their frames first.
       else await ensureForTimes(page, project, tl, times);
 
       for (const tt of times) {
-        const r: any = await page.evaluate('t => window.__renderTime(t)', tt);
-        const url: string = await page.evaluate("() => (window.__state.out || window.__state.main).toDataURL('image/jpeg', 0.92)");
+        // Function form: Playwright awaits the returned promise (string form does not).
+        const r: any = await page.evaluate((t: number) => (window as any).__renderTime(t), tt);
+        const url: string = await page.evaluate(() => ((window as any).__state.out || (window as any).__state.main).toDataURL('image/jpeg', 0.92));
         const file = path.join(stillDir, `${a.overview ? 'ov_' : ''}t${tt.toFixed(2).padStart(7, '0')}.jpg`);
         fs.writeFileSync(file, Buffer.from(String(url).split(',', 2)[1] ?? '', 'base64'));
         console.log(`still ${tt.toFixed(2)}s [${r.scene}/${r.backend}] → ${file}`);
