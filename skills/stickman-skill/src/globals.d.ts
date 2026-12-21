@@ -10,6 +10,7 @@ declare global {
     __init?: any;
     __renderTime?: any;
     __frame?: any;
+    __auditScene?: any;
     __state?: any;
     __ready?: any;
 

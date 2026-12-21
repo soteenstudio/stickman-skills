@@ -1,0 +1,65 @@
+{
+  "language": "id",
+  "version": 1,
+  "maxCaptionWords": 2,
+  "maxCaptionChars": 16,
+  "terms": [
+    {
+      "canonical": "Stickman",
+      "say": "stik-man",
+      "aliases": ["Stigman", "Stigmen", "Stikman", "Stikmen"],
+      "kind": "name"
+    },
+    {
+      "canonical": "Babylon.js",
+      "say": "babi-lon je-es",
+      "aliases": ["BabylonJS", "Babylon"],
+      "kind": "name"
+    },
+    {
+      "canonical": "Lite3D",
+      "say": "lait ti-i di",
+      "aliases": ["Lite 3D", "Lite3d"],
+      "kind": "name"
+    },
+    {
+      "canonical": "Eevee",
+      "say": "i-vi",
+      "aliases": ["Evee", "Eevee Next"],
+      "kind": "name"
+    },
+    {
+      "canonical": "Blender",
+      "kind": "name"
+    },
+    {
+      "canonical": "SoTeen Studio",
+      "say": "sotin studio",
+      "aliases": ["So Teen Studio"],
+      "kind": "name"
+    }
+  ],
+  "hazards": [
+    {
+      "text": "bintang lega",
+      "reason": "frasa tidak baku (audit bintang-lega) - tetapkan istilah benar di glossary proyek"
+    },
+    {
+      "text": "dietro",
+      "reason": "bukan kata Indonesia/Inggris (audit bintang-lega) - periksa naskah asli"
+    },
+    {
+      "text": "lubang rawan",
+      "reason": "frasa janggal (audit bintang-lega) - periksa maksud naskah"
+    },
+    {
+      "text": "ujian ketarasan",
+      "reason": "kata 'ketarasan' tidak baku (audit bintang-lega) - periksa maksud naskah"
+    },
+    {
+      "text": "tas kilawan",
+      "reason": "kata 'kilawan' tidak baku (audit bintang-lega) - periksa maksud naskah"
+    }
+  ],
+  "ignore": []
+}

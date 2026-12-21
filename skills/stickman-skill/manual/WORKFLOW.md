@@ -21,11 +21,14 @@ Project location `stickman_projects`: in working directory (Claude Code: user pr
 
 1. `sa.ts check --test`
 2. `sa.ts new <name> --audio ... --transcript ...` (or `--script` without transcript)
-3. `sa.ts show <project>` → determine scene cuts → write `storyboard.json` + `NOTES.md`
-4. Write `scenes/*.ts` (start from `templates/project/scenes/`), `sa.ts build`
-5. `sa.ts stills <project> t1,t2,... --res 720p` → view → fix (repeat until good)
-6. `sa.ts make <project> --name <title>` → read `render/qc/sheet_*.jpg` → fix problematic scene → `make` again
-7. Send `exports/<title>_vN.mp4`
+3. `sa.ts scriptqc <project> --strict` → fix the script/glossary before TTS/subtitles
+4. `sa.ts show <project>` → determine scene cuts → write `storyboard.json` + `NOTES.md` (setiap karakter: nama unik + captionColor unik)
+5. `sa.ts storyqc <project>` → fix continuity / style guide / transitions
+6. Open `assets/visuals/` (pose, expression, wardrobe) then write `scenes/*.ts` (start from `templates/project/scenes/`), `sa.ts build`
+7. `sa.ts stills <project> t1,t2,... --res 720p` → view → fix (repeat until good)
+8. `sa.ts sceneaudit <project>` → fix every `frame.clip.*` and `spatial.floating`
+9. `sa.ts make <project> --name <title>` → read `render/qc/sheet_*.jpg` → fix problematic scene → `make` again
+10. Send `exports/<title>_vN.mp4`
 
 ## Revisions from Chat
 
@@ -54,6 +57,11 @@ Project location `stickman_projects`: in working directory (Claude Code: user pr
   - Attached object (window/crack/logo) floating on body → Use `W.sprite({mode:'fixed', bend:{radius: R, axis:'x'}})` to bend following cylinder.
   - Camera penetrating wall | Reduce `dist`, or change `yaw` so camera stays inside room (see overview).
   - `[at] word not found` | Word not in that scene range; check `sa.ts show` (punctuation ignored, lowercase).
-  - QC: frozen screen → Add camera/character motion (minimum handheld, hold ≤ 0.5 min).
+  - QC: frozen screen → Add camera/character motion (minimum handheld, hold ≤ 0.5 s).
   - QC: duration mismatch | Re-run `sa.ts build` after changing audio.
+  - `scriptqc`: glossary error | Fix the script or add the term to `<project>/glossary.json` (canonical + `say`); never bypass with `--no-check` for a final render.
+  - `scriptqc`: caption.textDrift / caption.outOfAudio | Re-run `sa.ts captions <project>` after the final audio; do not hand-edit stale captions.
+  - `sceneaudit`: frame.clip.* | Replace the shot distance with `cam.fit` and check all visible characters, not only the target.
+  - `sceneaudit`: spatial.floating | Anchor the object (`W.anchor(obj, {on: surface})`) or attach it to the hand; intentional floaters set `float:true`.
+  - `storyqc`: continuity errors | Add a `trigger`/`prop` for wardrobe changes and a full prop spec (silhouette, anchor, detail) - see `manual/quality-gates.md`.
   - Render slow | Use `--res 720p` for draft; reduce particles/dynamic textures.

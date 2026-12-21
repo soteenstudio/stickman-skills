@@ -3,7 +3,7 @@
 
 import { POSES, proceduralPose, blendPose, DEFAULT_STYLE, gaitStride, groundPose } from './figure.js';
 import { track } from '../lib/tracks.js';
-import { clamp } from '../lib/num.js';
+import { clamp, lerp } from '../lib/num.js';
 import { getEase } from '../lib/curves.js';
 
 let _uid = 1;
@@ -81,10 +81,14 @@ export function createCharacter(opts: any = {}) {
     return ch;
   };
 
-  /** Expression schedule: [{t, eyes, mouth, brows, look:[x,y]}] - omitted keys inherit. */
+  /** Expression schedule: [{t, eyes, mouth, brows, look:[x,y], blend}] - omitted keys inherit. */
   ch.face = (list) => {
-    ch.faces.push(...list);
+    ch.faces.push(...list.map((f) => ({ blend: 0.15, ...f })));
     ch.faces.sort((a, b) => a.t - b.t);
+    // Two expression keys closer than 60 ms read as a flicker: keep the last.
+    for (let i = ch.faces.length - 1; i > 0; i--) {
+      if (ch.faces[i].t - ch.faces[i - 1].t < 0.06) ch.faces.splice(i - 1, 1);
+    }
     return ch;
   };
 
@@ -192,11 +196,43 @@ export function createCharacter(opts: any = {}) {
     return gaitInvolved ? groundPose(mixed) : mixed;
   };
 
-  /** Accumulated expression state at time t. */
+  /** Accumulated expression state at time t, blended over `blend` seconds. */
   ch.exprAt = (t) => {
-    const e: any = {};
-    for (const f of ch.faces) if (f.t <= t) Object.assign(e, f);
-    return e;
+    const faces = ch.faces;
+    if (!faces.length || faces[0].t > t) return {};
+
+    // Cumulative inheritance: each key only overrides what it declares.
+    const cum = [];
+    let acc = {};
+    for (const f of faces) {
+      const { t: _t, blend: _b, ...rest } = f;
+      void _t; void _b;
+      acc = { ...acc, ...rest };
+      cum.push(acc);
+    }
+
+    let i = 0;
+    while (i < faces.length - 1 && faces[i + 1].t <= t) i++;
+    const cur = cum[i];
+    if (i === 0) return { ...cur };
+
+    const k = clamp((t - faces[i].t) / Math.max(0.04, faces[i].blend ?? 0.15));
+    if (k >= 1) return { ...cur };
+
+    const e = getEase('inOutSine')(k);
+    const prev = cum[i - 1];
+    const out = { ...prev };
+    for (const key of new Set([...Object.keys(prev), ...Object.keys(cur)])) {
+      const a = prev[key], b = cur[key];
+      if (Array.isArray(b) && b.every((v) => typeof v === 'number')) {
+        const aa = Array.isArray(a) ? a : b.map(() => 0);
+        out[key] = b.map((v, j) => lerp(aa[j] ?? 0, v, e));
+      } else if (typeof b === 'number') {
+        out[key] = lerp(typeof a === 'number' ? a : 0, b, e);
+      } else if (b !== undefined) out[key] = e >= 0.5 ? b : a;
+      else out[key] = a;
+    }
+    return out;
   };
 
   /** Is the character speaking at time t? */

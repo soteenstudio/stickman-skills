@@ -21,11 +21,11 @@ script + audio ─(align.ts)──────► words.json               ▼
 | `lib/tracks.ts` | Track keyframes, tween, pop, envelope, shake |
 | `figure/figure.ts` | Stickman Canvas renderer (pose, expressions, attributes) — used by 2D, Lite3D, Babylon.js |
 | `figure/motion.ts` | Time-based pose/expression/speech/position/facing schedule |
-| `space/scene.ts` | Neutral-backend scene graph + mesh generator |
+| `space/scene.ts` | Neutral-backend scene graph + mesh generator + spatial audit (`W.anchor`, `W.aabb`, `W.audit`) |
 | `space/canvas3d.ts` | 3D software renderer (Canvas 2D): perspective projection, near-clip, multi-layer painter's sort, 3-pillar toon shading, outline, 3D character billboard, glow, particles |
 | `space/blender_dump.ts` | Export World → Blender data: mesh/color/uv/hints, canvas texture (PNG), per-frame matrices (only changed parts), camera, character board & sprites (PNG, dedup) |
 | `space/webgl3d.ts` | Babylon.js backend (WebGL): toon material + gradient map, edge line outline, shadow map, character = CanvasTexture plane (writing depth), shell/decal draw order |
-| `view/camera.ts` | Orbit/explicit camera, bus curve interpolation (yaw/pitch/log-dist), FBM handheld, shake |
+| `view/camera.ts` | Orbit/explicit camera, bus curve interpolation (yaw/pitch/log-dist), FBM handheld, shake, `cam.fit` (safe framing) and `cam.audit` (pacing + live framing) |
 | `flat/stage2d.ts` | 2D stage: parallax layers, camera pan/zoom/rotate |
 | `props/shapes3d.ts`, `props/shapes2d.ts` | Prefabs |
 | `text/overlay.ts` | 1–2 word captions, pop-in |
@@ -101,7 +101,23 @@ playback.ts (backend 'blender'): prepare(t) loads f<frame>.jpg → overlay, tran
 
 - `words.json`: `[{i, text, start, end, estimated?}]` (seconds, global).
 - `captions.json`: `[{text, start, end, words:[i], hl?}]`.
-- `timeline.json`: build result — do not edit manually; modify `storyboard.json`.
+- `timeline.json`: build result - do not edit manually; modify `storyboard.json`.
+- `glossary.json` (project, optional): canonical terms, aliases, forbidden forms, TTS `say`, hazards.
+- `script_audit.json`, `story_audit.json`, `scene_audit.json`: quality-gate reports (`{ok, issues, stats, ...}`).
+
+## Quality Gates (deterministic)
+
+| Module | Role |
+|---|---|
+| `pipeline/glossary.ts` | loads `art-direction/glossary.id.json` + project `glossary.json`; token matching |
+| `pipeline/scriptqc.ts` | proofreading (glossary, TTS hazards, ASR drift) + caption sync |
+| `pipeline/captions.ts` | pure caption timing/text audit + deterministic sync to final audio |
+| `pipeline/storyqc.ts` | continuity / styleGuide / transitions / beats schema |
+| `pipeline/sceneaudit.ts` | Chromium: `cam.audit` + `W.audit` for every scene |
+| `pipeline/audit.ts` | shared issue report shape |
+| `specs/qa.ts`, `specs/qa_engine.ts` | self-test (pure pipeline + browser engine math) |
+
+`produce.ts` runs `scriptqc` and `storyqc` before `build`; `scaffold.ts` runs `scriptqc` after captions. `sceneaudit` is explicit because it builds every scene in Chromium. Full schemas and regeneration checklist: `manual/quality-gates.md`.
 
 ## Performance (sandbox cloud reference, Lite3D)
 

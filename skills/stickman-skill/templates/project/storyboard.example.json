@@ -5,11 +5,72 @@
   "timingSource": "transcript",
   "backend3d": "babylon", "mode": "3d",
   "defaultTransition": { "type": "whip", "dur": 0.35, "dir": "left" },
-  "captionStyle": { "y": 0.70 },
+  "captionStyle": { "y": 0.70, "colors": { "anak": "#ffb347", "teman": "#6bd0ff", "dewasa": "#c9a6ff" } },
   "grade": { "vignette": 0.22 },
+
+  "continuity": {
+    "characters": {
+      "anak": { "name": "Bima", "captionColor": "#ffb347", "palette": { "shirt": "#ef8f3c", "hair": "#2b1a10", "skin": "#ffffff" }, "locked": true },
+      "teman": { "name": "Sari", "captionColor": "#6bd0ff", "palette": { "shirt": "#2fa39a", "hair": "#1c2430", "skin": "#ffffff" }, "locked": true },
+      "dewasa": { "name": "Rahmat", "captionColor": "#c9a6ff", "palette": { "shirt": "#3b4a8c", "hair": "#e8e6df", "skin": "#ffffff" }, "locked": true }
+    },
+    "wardrobe": [
+      { "character": "anak", "at": 82.5, "from": "#ef8f3c", "to": "#2f6fd0",
+        "trigger": "bangun dari mimpi (piyama)", "prop": "selimut" }
+    ],
+    "props": [
+      { "id": "selimut", "silhouette": "selimut tebal jatuh dari kasur", "anchor": "tepi kasur + tangan", "detail": "pola bintang jahitan" },
+      { "id": "tas", "silhouette": "satchel bulat dengan flap", "anchor": "dua tangan / bahu", "detail": "tali kulit, gesper bintang, jahitan" }
+    ]
+  },
+
+  "styleGuide": {
+    "palette": ["#0e1638", "#22305c", "#ffd23f", "#ef8f3c"],
+    "saturationCap": 1.08,
+    "valueHierarchy": { "background": 0.25, "midground": 0.5, "character": 0.85, "fx": 0.65 },
+    "rimLight": "#9fc4ff",
+    "contactShadow": true,
+    "texture": "paper grain halus + toon shading 3 pilar",
+    "characterLanguage": {
+      "stickman": "anggota tipis tinta, kepala bean, rambut massa padat",
+      "portrait": "kepala besar 1/3 tinggi, alis tebal, mata oval",
+      "transition": "kepala tumbuh dulu, badan menyusul; jangan campur garis tebal dan shading realis dalam satu karakter"
+    },
+    "framing": {
+      "safe": { "top": 0.07, "bottom": 0.10, "x": 0.06 },
+      "policy": { "minSegment": 0.24, "maxDistRatio": 2.2, "maxFovDelta": 14 }
+    },
+    "followThrough": true
+  },
+
   "scenes": [
-    { "id": "s01", "startWord": 0, "notes": "HOOK — aksi aneh yang memancing pertanyaan" },
-    { "id": "s02", "startAt": "the whole court", "transition": { "type": "zoom", "dur": 0.4 } },
-    { "id": "s03", "startWord": 24 }
+    {
+      "id": "s01", "startWord": 0, "location": "bukit malam",
+      "notes": "HOOK - aksi aneh yang memancing pertanyaan",
+      "beats": [
+        { "atWord": 0, "action": "anak melihat bintang bergerak lalu mengangkat tangan" },
+        { "atWord": 6, "action": "bintang berhenti dan memerah" }
+      ],
+      "camera": { "shots": [
+        { "atWord": 0, "type": "orbit", "dur": 1.2, "ease": "cameraSmooth" },
+        { "atWord": 5, "type": "zoom", "dur": 0.8, "ease": "inOutCubic" }
+      ] }
+    },
+    {
+      "id": "s02", "startAt": "the whole court", "location": "gua kristal",
+      "transition": { "type": "zoom", "dur": 0.4, "ease": "inOutCubic" },
+      "beats": [
+        { "atWord": 24, "action": "kristal menyala satu per satu dari dinding" },
+        { "atWord": 28, "action": "sesepuh muncul dari kabut sambil menunjuk anak" }
+      ]
+    },
+    {
+      "id": "s03", "startWord": 40, "location": "kamar",
+      "transition": { "type": "crossfade", "dur": 0.5 },
+      "beats": [
+        { "atWord": 40, "action": "anak terbangun dan menghempaskan selimut" },
+        { "atWord": 46, "action": "anak tersenyum ke bintang di jendela" }
+      ]
+    }
   ]
 }

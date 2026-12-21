@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Pipeline lengkap: timeline build → render (cache/resume) → encode + audio → QC.
 
-   node produce.ts <project> [--res 720p] [--scenes s02,s04] [--name judul] [--budget 270]
+   node produce.ts <project> [--res 720p] [--scenes s02,s04] [--name judul] [--budget 270] [--no-check]
 
    Aman dijalankan berulang: adegan yang tidak berubah tidak dirender ulang.
    --budget DETIK: berhenti rapi sebelum batas waktu (progres tersimpan, exit code 3) → jalankan perintah yang SAMA
@@ -14,13 +14,17 @@ import { eprint, isMain } from './shared.ts';
 interface Opts { _: string[]; [k: string]: any }
 
 function parseOpts(argv: string[]): Opts | null {
-  const specs: Record<string, 'string'> = { res: 'string', scenes: 'string', name: 'string', budget: 'string' };
+  const specs: Record<string, 'string' | 'flag'> = {
+    res: 'string', scenes: 'string', name: 'string', budget: 'string', 'no-check': 'flag',
+  };
   const out: Opts = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (!arg.startsWith('--')) { out._.push(arg); continue; }
     const name = arg.slice(2);
-    if (!specs[name]) { eprint(`unknown option: ${arg}`); return null; }
+    const type = specs[name];
+    if (!type) { eprint(`unknown option: ${arg}`); return null; }
+    if (type === 'flag') { out[name] = true; continue; }
     const value = argv[++i];
     if (value === undefined) { eprint(`option needs a value: ${arg}`); return null; }
     out[name] = value;
@@ -46,6 +50,16 @@ export async function main(argv: string[]): Promise<number> {
   const { main: rasterMain } = await import('./raster.ts');
   const { main: muxMain } = await import('./mux.ts');
   const { main: inspectMain } = await import('./inspect.ts');
+
+  // 0) Quality gates: script/glossary/subtitles, then storyboard continuity.
+  if (!a['no-check']) {
+    const { main: scriptMain } = await import('./scriptqc.ts');
+    let rc = await scriptMain([project]);
+    if (rc) { eprint('produce: scriptqc gagal - perbaiki naskah/glossary (script_audit.json) atau pakai --no-check.'); return rc; }
+    const { main: storyMain } = await import('./storyqc.ts');
+    rc = await storyMain([project]);
+    if (rc) { eprint('produce: storyqc gagal - perbaiki storyboard (story_audit.json) atau pakai --no-check.'); return rc; }
+  }
 
   // 1) storyboard + words → timeline.json
   let rc = await cueMain(['build', project]);

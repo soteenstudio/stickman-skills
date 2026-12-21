@@ -25,11 +25,12 @@ export default function (S) {
   props.doorOn(W, r.left, { x: 1.2, color: '#3b6fb6' });
   const couch = props.couch(W, { pos: [0.4, 0, -2.75], color: '#c8323a' });
   props.lamp(W, { pos: [-1.25, 0, -3.0], on: true });
-  props.table(W, { pos: [2.6, 0, -2.6], size: [0.6, 0.6, 0.6] });
-  W.cylinder({ pos: [2.6, 0.6, -2.6], r: 0.18, rTop: 0.12, h: 0.3, color: '#5b8f3a' }); // pot tanaman
+  const table = props.table(W, { pos: [2.6, 0, -2.6], size: [0.6, 0.6, 0.6] });
+  const pot = W.cylinder({ pos: [2.6, 0, -2.6], r: 0.18, rTop: 0.12, h: 0.3, color: '#5b8f3a' }); // pot tanaman
+  W.anchor(pot, { on: table, gap: 0.005 }); // always snaps onto the table top
 
   // ---------- 2. KARAKTER ----------
-  const hero = W.character({ id: 'hero', pos: [-2.6, 0, 0.6], yaw: 90, style: { shirt: '#2fa39a', glasses: true, hair: 'tuft' } });
+  const hero = W.character({ id: 'hero', pos: [-2.6, 0, 0.6], yaw: 90, style: { shirt: '#2fa39a', glasses: true, hair: 'tuft', rim: '#9fc4ff' } });
   const tWalkEnd = Math.min(1.8, duration * 0.35);
   hero.act([
     { t: 0, pose: 'walk', speed: 1.7 },
@@ -42,12 +43,14 @@ export default function (S) {
   hero.face([{ t: tWalkEnd + 0.5, eyes: 'wide', mouth: 'o', brows: 'raised' }, { t: duration * 0.75, eyes: 'half', mouth: 'flat', brows: null }]);
 
   // ---------- 3. KAMERA (shot berbasis orbit) ----------
-  cam.shot(0, { target: hero, yaw: 40, pitch: 8, dist: 3.4, fov: 46 });                          // A: karakter masuk
-  cam.shot(tWalkEnd, { target: hero, yaw: 15, pitch: 6, dist: 2.6, fov: 46 });                   // ikuti sambil arc
-  cam.hold(tWalkEnd, 0.35);                                                                     // diam sangat sebentar
+  // cam.fit = jarak dihitung dari tinggi subjek + safe margin (kepala tidak pernah terpotong).
+  cam.fit(0, { target: hero, yaw: 40, pitch: 8, fov: 46 });                                       // A: karakter masuk
+  cam.fit(tWalkEnd, { target: hero, yaw: 15, pitch: 6, fov: 46 });                                // ikuti sambil arc
+  cam.hold(tWalkEnd, 0.35);                                                                      // diam sangat sebentar
   cam.shot(tWalkEnd + 0.9, { target: { obj: couch, offset: [0, 0.6, 0] }, yaw: -25, pitch: 14, dist: 3.2, fov: 44 }); // B: tunjukkan sofa
-  cam.shot(tWalkEnd + 1.5, { target: { obj: couch, offset: [0, 0.5, 0] }, yaw: -30, pitch: 10, dist: 1.9, fov: 40, ease: 'outCubic' }); // zoom-in
-  cam.shot(duration, { target: hero, yaw: -55, pitch: 4, dist: 2.2, fov: 44 });                   // C: kembali ke wajah karakter
+  cam.shot(tWalkEnd + 1.5, { target: { obj: couch, offset: [0, 0.5, 0] }, yaw: -30, pitch: 10, dist: 1.9, fov: 40, ease: 'inOutCubic' }); // zoom-in
+  cam.fit(duration, { target: hero, yaw: -55, pitch: 4, fov: 44 });                               // C: kembali ke karakter
+  // Cek cepat: cam.audit({ duration }) → { ok, issues } (framing semua karakter + pacing).
 
   return {
     update(t) { /* logika tambahan per frame (opsional) */ },

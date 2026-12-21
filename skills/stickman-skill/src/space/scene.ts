@@ -588,6 +588,14 @@ export function createWorld(opts: any = {}) {
       }
       s.boardPull = pull;
       s.armPull = armPull;
+
+      // A 2D two-hand hold draws hands + prop on the arm board too: pull that
+      // board in front of the body so the prop can never sit behind the torso.
+      const holds = Array.isArray(s.hold) ? s.hold : s.hold ? [s.hold] : [];
+      const activeHold = holds.some((q) => q.hand === 'both'
+        && (q.from == null || t >= q.from) && (q.to == null || t <= q.to));
+      if (activeHold && kind !== 'lite') s.armPull = Math.max(s.armPull ?? 0, pull + 0.05 * h + 0.04);
+
       B = charBoard(pose, s, h, kind, pull);
       s._board = B;
 
@@ -650,6 +658,145 @@ export function createWorld(opts: any = {}) {
         ];
       }
     }
+  };
+
+  // -------------------------------------------------------------------
+  // Spatial quality (grounding / intersections)
+  // -------------------------------------------------------------------
+
+  /** World-space axis-aligned bounds of any object, group, sprite or character. */
+  W.aabb = (o) => {
+    o = W.get(o);
+    if (!o) return null;
+
+    if (o.type === 'character') {
+      const s = o._state || o.ch.state(0);
+      const h = o.ch.height * (s.scale || 1);
+      const p = s.pos;
+      return { lo: [p[0] - h * 0.4, p[1], p[2] - 0.15], hi: [p[0] + h * 0.4, p[1] + h, p[2] + 0.15] };
+    }
+    if (o.type === 'group') {
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (const child of W.objects) {
+        let under = false;
+        for (let q = child.parent; q; q = q.parent) if (q === o) { under = true; break; }
+        if (!under) continue;
+        const b = W.aabb(child);
+        if (!b) continue;
+        for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], b.lo[i]); hi[i] = Math.max(hi[i], b.hi[i]); }
+      }
+      if (!Number.isFinite(lo[0])) return { lo: [...o.pos], hi: [...o.pos] };
+      return { lo, hi };
+    }
+    if (o.type === 'sprite') {
+      const [w, h] = o.size ?? [1, 1];
+      const p = o.pos;
+      const y0 = o.anchor === 'center' ? -h / 2 : 0;
+      return { lo: [p[0] - w / 2, p[1] + y0, p[2] - 0.05], hi: [p[0] + w / 2, p[1] + y0 + h, p[2] + 0.05] };
+    }
+    if (o.mesh) {
+      const { lo, hi } = localBox(o);
+      const wl = [Infinity, Infinity, Infinity], wh = [-Infinity, -Infinity, -Infinity];
+      for (let c = 0; c < 8; c++) {
+        const q = toWorld([c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]], o);
+        for (let i = 0; i < 3; i++) { wl[i] = Math.min(wl[i], q[i]); wh[i] = Math.max(wh[i], q[i]); }
+      }
+      return { lo: wl, hi: wh };
+    }
+    const p = o.pos ?? [0, 0, 0];
+    return { lo: [...p], hi: [...p] };
+  };
+
+  /**
+   * Highest solid surface under (x, z), optionally capped at maxY.
+   * `ground` (default 0) is the implicit floor.
+   */
+  W.supportY = (x, z, opts: any = {}) => {
+    const eps = opts.eps ?? 1e-4;
+    const maxY = opts.maxY ?? Infinity;
+    const exclude = opts.exclude ? W.get(opts.exclude) : null;
+    let best = opts.ground ?? 0;
+    if (best > maxY + eps) best = -Infinity;
+
+    for (const o of W.objects) {
+      if (o === exclude || o.type !== 'mesh' || o.decal || o.layer === 0) continue;
+      if (o.visible === false || (o.opacity ?? 1) < 0.05) continue;
+      const b = W.aabb(o);
+      if (!b) continue;
+      if (x < b.lo[0] - eps || x > b.hi[0] + eps || z < b.lo[2] - eps || z > b.hi[2] + eps) continue;
+      if (b.hi[1] > maxY + eps) continue;
+      if (b.hi[1] > best) best = b.hi[1];
+    }
+    return best;
+  };
+
+  /** Snap an object's base onto a surface (or `on` object) with an optional gap. */
+  W.anchor = (o, opts: any = {}) => {
+    o = W.get(o);
+    if (!o) return o;
+    const b = W.aabb(o);
+    const cx = (b.lo[0] + b.hi[0]) / 2, cz = (b.lo[2] + b.hi[2]) / 2;
+    const top = opts.on
+      ? W.aabb(opts.on).hi[1]
+      : W.supportY(cx, cz, { maxY: b.hi[1] + (opts.search ?? 0.5), exclude: o });
+    o.pos[1] += top + (opts.gap ?? 0) - b.lo[1];
+    return o;
+  };
+
+  /**
+   * Deterministic scene audit: objects must rest on a surface (no floating
+   * frogs / bags), and optionally must not intersect.
+   * Returns { ok, issues: [{severity, code, text, message}] }.
+   */
+  W.audit = (opts: any = {}) => {
+    const tol = opts.tolerance ?? 0.03;
+    const issues: any[] = [];
+    const exempt = (o) => o.type === 'group' || o.type === 'light' || o.type === 'particles'
+      || o.parent || o.decal || o.layer === 0 || o.layer >= 2 || (o.opacity ?? 1) < 0.5
+      || o.params?.float === true || (o.type === 'sprite' && !o.params?.grounded);
+
+    const solids: any[] = [];
+    for (const o of W.objects) {
+      if (exempt(o)) continue;
+      const b = W.aabb(o);
+      if (!b) continue;
+      if (b.hi[1] - b.lo[1] < 0.005) continue;
+      solids.push([o, b]);
+
+      const cx = (b.lo[0] + b.hi[0]) / 2, cz = (b.lo[2] + b.hi[2]) / 2;
+      const top = W.supportY(cx, cz, { maxY: b.hi[1] + 0.5, exclude: o });
+      const drop = b.lo[1] - top;
+      const isChar = o.type === 'character';
+      const grounded = o.params?.grounded === true;
+
+      // Low hovers are suspicious; a high object may be a hanging prop/ceiling.
+      if (drop > tol && (isChar || drop <= (opts.maxFloat ?? 2.0))) {
+        issues.push({ severity: 'error', code: 'spatial.floating', text: o.id,
+          message: `melayang ${drop.toFixed(2)}m di atas permukaan ${top.toFixed(2)}m` });
+      } else if (drop < -tol && b.hi[1] > top + tol) {
+        // Only report an object that straddles the surface; a rock partially
+        // buried on purpose is a valid art choice (info, not a warning).
+        issues.push({ severity: isChar || grounded ? 'warn' : 'info', code: 'spatial.sunk', text: o.id,
+          message: `tertanam ${(-drop).toFixed(2)}m di bawah permukaan ${top.toFixed(2)}m` });
+      }
+    }
+
+    if (opts.intersections) {
+      const min = opts.minOverlap ?? 0.002;
+      for (let i = 0; i < solids.length; i++) {
+        for (let j = i + 1; j < solids.length; j++) {
+          const [a, ba] = solids[i], [b, bb] = solids[j];
+          const d = [0, 1, 2].map((k) => Math.min(ba.hi[k], bb.hi[k]) - Math.max(ba.lo[k], bb.lo[k]));
+          if (d.some((x) => x <= 0.005)) continue;
+          const vol = d[0] * d[1] * d[2];
+          if (vol > min) {
+            issues.push({ severity: 'error', code: 'spatial.intersect', text: `${a.id} × ${b.id}`,
+              message: `tumpang tindih ${vol.toFixed(3)}m³ - pisahkan atau set float/decal` });
+          }
+        }
+      }
+    }
+    return { ok: !issues.some((q) => q.severity === 'error'), issues };
   };
 
   return W;

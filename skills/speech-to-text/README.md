@@ -29,6 +29,9 @@ python asr.py --input audio.wav --output result.json --word-timestamps
 # Domain prompt (stickman terminology)
 python asr.py --input audio.wav --output result.json --prompt "stickman, Babylon.js, Lite3D"
 
+# Glossary: fills the prompt with canonical names and prints advisory warnings
+python asr.py --input audio.wav --output result.json --glossary glossary.json --word-timestamps
+
 # Low-VRAM / CPU only
 python asr.py --input audio.mp3 --output result.json --model turbo --device cpu --compute-type int8
 
@@ -39,7 +42,9 @@ python asr.py --input audio.wav --output result.json --engine transformers
 python asr.py --input audio.wav --output result.json --no-vad --no-normalize
 ```
 
-Flags: `--input --output --language --model --engine --device --compute-type --beam-size --prompt --vad/--no-vad --word-timestamps/--align --no-normalize --whisper-model`.
+Flags: `--input --output --language --model --engine --device --compute-type --beam-size --prompt --glossary --vad/--no-vad --word-timestamps/--align --no-normalize --whisper-model`.
+
+`--glossary` accepts the same JSON as the stickman skill (`terms:[{canonical, aliases, kind}]`, `hazards:[{text}]`). Canonical names become the decoder prompt when `--prompt` is empty; after transcription, aliases/hazards found in the text are printed to stderr. The transcript itself is **never** rewritten.
 
 ## Output schema
 

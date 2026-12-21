@@ -16,8 +16,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { frameSize, isMain, loadJson, mediaDuration, saveJson, eprint } from './shared.ts';
+import { loadGlossary } from './glossary.ts';
+import { auditCaptions, syncCaptions } from './captions.ts';
+import { printIssues } from './audit.ts';
 
-export interface Word { i: number; text: string; start: number; end: number }
+export interface Word { i: number; text: string; start: number; end: number; speaker?: string }
 export interface Sentence { text: string; start: number; end: number; w0: number; w1: number }
 
 const SENTENCE_END = /[.!?…]+["')\]]*$/;
@@ -65,7 +68,11 @@ export function parseTranscript(file: string): Word[] {
     // Skip empty entries, [sound tags] and non-speech event tokens.
     if (!text || (text.startsWith('[') && text.endsWith(']'))) continue;
     if (['spacing', 'audio_event'].includes(w?.type)) continue;
-    words.push({ i: words.length, text, start: round3(wordStart(w)), end: round3(wordEnd(w)) });
+    const speaker = w?.speaker ?? w?.speaker_id ?? w?.spk;
+    words.push({
+      i: words.length, text, start: round3(wordStart(w)), end: round3(wordEnd(w)),
+      ...(speaker ? { speaker: String(speaker) } : {}),
+    });
   }
   if (!words.length) throw new Error('Transcript contains no words with timing.');
   return words;
@@ -81,11 +88,13 @@ export function makeCaptions(words: Word[], maxWords = 2, maxChars = 16, gapHold
 
   const flush = () => {
     if (!current.length) return;
+    const speaker = current[0].speaker;
     chunks.push({
       text: current.map((w) => w.text).join(' '),
       start: current[0].start,
       lastEnd: current[current.length - 1].end,
       words: current.map((w) => w.i),
+      ...(speaker ? { speaker } : {}),
     });
     current = [];
   };
@@ -94,7 +103,8 @@ export function makeCaptions(words: Word[], maxWords = 2, maxChars = 16, gapHold
     if (current.length) {
       const joined = current.map((x) => x.text).join(' ') + ' ' + w.text;
       const longPause = w.start - current[current.length - 1].end > 0.35;
-      if (current.length >= maxWords || joined.length > maxChars || longPause) flush();
+      const speakerChange = w.speaker !== current[0].speaker;
+      if (current.length >= maxWords || joined.length > maxChars || longPause || speakerChange) flush();
     }
     current.push(w);
     if (SENTENCE_END.test(w.text) || SOFT_BREAK.test(w.text) || w.text.length >= 9) flush();
@@ -221,6 +231,8 @@ export function buildTimeline(project: string): any {
     captions: fs.existsSync(path.join(project, 'captions.json')) ? 'captions.json' : null,
     captionStyle: sb.captionStyle ?? {},
     grade: sb.grade ?? null,
+    styleGuide: sb.styleGuide ?? null,
+    continuity: sb.continuity ?? null,
     backend3d: normBackend(sb.backend3d ?? 'auto'),
     timingSource: sb.timingSource ?? 'transcript',
     scenes,
@@ -270,7 +282,7 @@ export async function main(argv: string[]): Promise<number> {
 
   const specs: Record<string, 'string' | 'int' | 'float' | 'flag'> =
     cmd === 'words' ? { transcript: 'string' }
-      : cmd === 'captions' ? { 'max-words': 'int', 'max-chars': 'int' }
+      : cmd === 'captions' ? { 'max-words': 'int', 'max-chars': 'int', 'no-check': 'flag' }
         : cmd === 'show' ? { from: 'float', to: 'float' }
           : {};
 
@@ -296,8 +308,27 @@ export async function main(argv: string[]): Promise<number> {
     const words = loadJson<Word[]>(path.join(project, 'words.json'));
     if (!words) { eprint('words.json missing - run `words`/`align` first.'); return 1; }
     const caps = makeCaptions(words, args['max-words'] ?? 2, args['max-chars'] ?? 16);
-    saveJson(path.join(project, 'captions.json'), caps);
-    console.log(`OK ${caps.length} caption chunks → captions.json`);
+
+    // The narration audio is authoritative: clamp to it, then validate the
+    // text against its own word range so stale captions can never ship.
+    const sb = loadJson<any>(path.join(project, 'storyboard.json'));
+    const audioRel = sb?.audio;
+    let duration = 0;
+    if (audioRel && fs.existsSync(path.join(project, audioRel))) {
+      try { duration = mediaDuration(path.join(project, audioRel)); } catch { duration = 0; }
+    }
+    const synced = duration > 0 ? syncCaptions(caps, words, duration) : caps;
+    saveJson(path.join(project, 'captions.json'), synced);
+
+    const issues = auditCaptions(synced, words, duration, loadGlossary(project), sb?.continuity?.characters ?? {});
+    if (issues.length) printIssues(issues);
+    // Glossary hits are a script problem (scriptqc gates them); captions only
+    // hard-fails on timing/text problems that would desync the video.
+    if (issues.some((i) => i.severity === 'error' && i.code.startsWith('caption.')) && !args['no-check']) {
+      eprint('captions: ada error sinkronisasi - perbaiki script/glossary lalu ulangi (atau --no-check).');
+      return 1;
+    }
+    console.log(`OK ${synced.length} caption chunks → captions.json${duration ? ` (audio ${duration.toFixed(2)}s)` : ''}`);
     return 0;
   }
 

@@ -79,7 +79,7 @@ export function envelope(t, t0, t1, inDur = 0.2, outDur = 0.2, ease = 'outCubic'
   return Math.min(rising, falling);
 }
 
-/** Overshooting scale-in used when an object appears (0 ΓåÆ 1 with a bounce). */
+/** Overshooting scale-in used when an object appears (0 -> 1 with a bounce). */
 export const pop = (t, t0, dur = 0.35) =>
   t < t0 ? 0 : getEase('outBack')(clamp((t - t0) / dur));
 
@@ -89,3 +89,20 @@ export const shake = (t, t0, dur = 0.4, amp = 1, freq = 28) => {
   const decay = 1 - (t - t0) / dur;
   return Math.sin((t - t0) * freq) * amp * decay * decay;
 };
+
+/**
+ * Overlapping action / follow-through: a delayed, damped copy of another
+ * track. Hair, a held prop, a head tilt or a secondary limb follows the body
+ * instead of snapping with it.
+ *
+ *   const headTilt = follow((t) => hero.state(t).pose.headTilt, { delay: 0.06, damp: 0.35 });
+ */
+export function follow(source, opts: any = {}) {
+  const delay = opts.delay ?? 0.08;
+  const damp = opts.damp ?? 0.3;
+  return (t) => {
+    const now = source(t);
+    const past = source(Math.max(0, t - delay));
+    return typeof now === 'number' ? now + (past - now) * damp : blend(now, past, damp, opts.angleKeys);
+  };
+}

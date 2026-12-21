@@ -20,6 +20,7 @@ export const DEFAULT_CAPTION_STYLE = {
   maxWidthRel: 0.86,
   uppercase: false,
   highlight: null, // keyword color (used when chunk.hl is true), e.g. '#ffd23f'
+  colors: {}, // speaker id → subtitle color (kept in sync with continuity.characters)
 };
 
 /** Binary search for the chunk active at time t. */
@@ -76,7 +77,9 @@ export function drawCaptions(ctx, W, H, t, chunks, style: any = {}) {
   ctx.strokeText(text, 0, 0);
 
   ctx.shadowColor = 'transparent';
-  ctx.fillStyle = chunk.hl && S.highlight ? S.highlight : S.fill;
+  // Per-character subtitle color wins; `hl` only marks keywords.
+  const speakerColor = chunk.speaker && S.colors ? S.colors[chunk.speaker] : null;
+  ctx.fillStyle = chunk.color || speakerColor || (chunk.hl && S.highlight ? S.highlight : S.fill);
   ctx.fillText(text, 0, 0);
   ctx.restore();
 }

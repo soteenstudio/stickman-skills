@@ -15,7 +15,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import transcribe as T
+import asr as T
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +92,35 @@ def test_is_silent():
     assert T.is_silent(np.array([], dtype=np.float32))
     t = np.arange(16000) / 16000
     assert not T.is_silent(0.4 * np.sin(2 * np.pi * 440 * t).astype(np.float32))
+
+
+def test_glossary_prompt_uses_canonical_names_only():
+    glossary = {"terms": [
+        {"canonical": "Stickman", "aliases": ["Stigmen"], "kind": "name"},
+        {"canonical": "Babylon.js", "kind": "name"},
+        {"canonical": "pelangi", "kind": "noun"},
+    ]}
+    prompt = T.glossary_prompt(glossary)
+    assert "Stickman" in prompt and "Babylon.js" in prompt
+    assert "Stigmen" not in prompt and "pelangi" not in prompt
+
+
+def test_glossary_warnings_do_not_rewrite():
+    glossary = {
+        "terms": [{"canonical": "Stickman", "aliases": ["Stigmen"]}],
+        "hazards": [{"text": "bintang lega", "reason": "frasa tidak baku"}],
+    }
+    text = "Stigmen melihat bintang lega"
+    warnings = T.glossary_warnings(text, glossary)
+    assert any("Stickman" in w for w in warnings)
+    assert any("bintang lega" in w for w in warnings)
+    assert text == "Stigmen melihat bintang lega"  # unchanged
+
+
+def test_glossary_warnings_whole_words():
+    glossary = {"terms": [{"canonical": "Lega", "aliases": ["lega"]}]}
+    assert T.glossary_warnings("bintang lega", glossary)
+    assert not T.glossary_warnings("melegakan hati", glossary)
 
 
 def test_decode_window_timestamp_parsing():

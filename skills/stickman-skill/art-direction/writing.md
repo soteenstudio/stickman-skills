@@ -35,9 +35,9 @@ Format when giving 5 recommendations — **plain text in chat response (numbered
 
 If user gives raw topic (e.g., "delaying work"), first rewrite it into story form like above before writing script. Mix idea types (unique fact, character journey, extreme event) in 5 recommendations; favor those easily visualizable with multiple locations.
 
-## Structure (30–60 min, ±90–170 words)
+## Structure (30-60 s, ±90-170 words)
 
-1. **Hook (sentence 1, ≤ 5 min)** — immediately enter unusual/shocking action that raises "why?".  
+1. **Hook (sentence 1, ≤ 5 s)** — immediately enter unusual/shocking action that raises "why?".
    - Example pattern: "He scanned a winning ticket and said 'Sorry, not a winner.'" · "A man sneaked into a house every night and moved everything one inch to the left."  
    - Do not open with greeting, historical context, or definition.
 
@@ -52,6 +52,9 @@ If user gives raw topic (e.g., "delaying work"), first rewrite it into story for
 ## Language Style
 
 - Third-person, story-like to a friend; short–medium sentences; concrete verbs that can be visualized.
+- **Every character has a name.** Introduce them by name ("Bima, anak yang ..."), and use that name afterwards. Never identify a character as "stickman kedua" / "stickman dewasa" / "yang lain" - "stickman" is the medium, not a name.
+- One spelling per name (glossary canonical); the same name is used in script, captions and storyboard.
+- Each named character owns one subtitle color; do not reuse it for another character or for emphasis.
 - Short dialogue within quotation marks for character (easy to animate with mouth sprite).
 - Every sentence = one clear visual moment (location, action, object). **Avoid abstract concepts without physical form.**
 - No rambling: no sentences that do not push the story forward.
@@ -62,7 +65,28 @@ If user gives raw topic (e.g., "delaying work"), first rewrite it into story for
 - [ ] Hook creates curiosity within ≤ 5 seconds.
 - [ ] New answer revealed at 20–30% of end.
 - [ ] Every sentence can be visualized as a stickman scene.
-- [ ] Duration ±30–60 min (≈ 2.5–3 words/sec).
+- [ ] Duration ±30-60 s (≈ 2.5-3 words/sec).
 - [ ] **SCRIPT displayed in Writing Block / separate text block for easy copying (topic recommendations NOT).**
 
 After final script: ask user to create narration audio + per-word JSON transcript (e.g., from TTS/transcription service providing word timestamps), then wait for file delivery.
+
+## Proofreading & TTS Gate (MANDATORY before narration)
+
+The script is FINAL before TTS. Run the gate and fix every error:
+
+```bash
+node "$SKILL_DIR/pipeline/sa.ts" scriptqc <project> --script script.txt --strict
+```
+
+Rules:
+
+- **One spelling per name.** `Stickman` everywhere - never `Stigman`, `Stigmen`, `Stikman`. Names live in `glossary.json` (canonical + aliases).
+- **Glossary is the source of truth.** Every invented term, name or special word gets `canonical`, `aliases`, and a `say` hint for TTS (e.g. `"canonical": "Lite3D", "say": "lait ti-i di"`).
+- **No homophone traps.** Read the sentence aloud: if two words sound identical in context (`bintang lega` vs the intended term), rewrite it. The validator flags known hazards; a human decides the correction.
+- **Numbers and acronyms are spelled out** when TTS may misread them ("dua belas", "je-es"), or given a `say` hint.
+- **Punctuation drives intonation**: end every sentence with `. ! ?`; use commas for breath; avoid ALL CAPS and `...` inside a sentence.
+- **Short breath groups**: max ±20 words between punctuation, otherwise the TTS runs out of air.
+- **Captions come from the final audio**, never from an earlier draft: after re-recording run `sa.ts captions <project>` again (it clamps to the audio duration and checks text against word ranges).
+- The transcript from ASR is evidence, not the script. Fix the script first, then re-align (`sa.ts words` / `sa.ts align`).
+
+Never "clean up" a transcript silently with an LLM. The audit must be reproducible: `script_audit.json` lists every issue with its word index and suggestion.

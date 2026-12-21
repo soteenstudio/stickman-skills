@@ -13,6 +13,7 @@
     "sa": "node pipeline/sa.ts",
     "check": "node pipeline/sa.ts check --test",
     "selftest": "node pipeline/sa.ts selftest",
+    "qatest": "node pipeline/sa.ts qatest",
     "vendor": "node pipeline/bundle.ts",
     "typecheck": "tsc --noEmit",
     "postinstall": "node pipeline/bundle.ts"

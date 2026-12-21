@@ -4,7 +4,7 @@
  *
  *   node pipeline/scaffold.ts <name> --audio narration.mp3
  *        [--transcript t.json | --script script.txt]
- *        [--aspect 9:16] [--res 1080p] [--fps 30] [--root ./stickman_projects]
+ *        [--aspect 9:16] [--res 1080p] [--fps 30] [--root ./stickman_projects] [--no-check]
  *
  * Layout:
  *   <root>/<name>/
@@ -41,7 +41,7 @@ interface Opts { _: string[]; [k: string]: any }
 function parseOpts(argv: string[]): Opts | null {
   const specs: Record<string, 'string' | 'int' | 'flag'> = {
     audio: 'string', transcript: 'string', script: 'string', aspect: 'string',
-    res: 'string', fps: 'int', root: 'string', backend: 'string',
+    res: 'string', fps: 'int', root: 'string', backend: 'string', 'no-check': 'flag',
   };
   const out: Opts = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -50,6 +50,7 @@ function parseOpts(argv: string[]): Opts | null {
     const name = arg.slice(2);
     const type = specs[name];
     if (type === undefined) { eprint(`unknown option: ${arg}`); return null; }
+    if (type === 'flag') { out[name] = true; continue; }
     const value = argv[++i];
     if (value === undefined) { eprint(`option needs a value: ${arg}`); return null; }
     out[name] = type === 'int' ? parseInt(value, 10) : value;
@@ -113,6 +114,16 @@ export async function main(argv: string[]): Promise<number> {
   if (timing !== 'none') {
     const rc = await timelineMain(['captions', project]);
     if (rc) return rc;
+
+    // Proofreading gate before any TTS/subtitle render.
+    if (!a['no-check']) {
+      const { main: scriptMain } = await import('./scriptqc.ts');
+      const qc = await scriptMain([project]);
+      if (qc) {
+        eprint('scaffold: proofreading gagal - perbaiki script/glossary (lihat script_audit.json) atau pakai --no-check.');
+        return qc;
+      }
+    }
   }
 
   // Initial storyboard (only when absent).
@@ -137,6 +148,10 @@ export async function main(argv: string[]): Promise<number> {
   if (fs.existsSync(example3d) && fs.readdirSync(sceneDir).length === 0) {
     fs.copyFileSync(example3d, path.join(sceneDir, '_example_3d.ts'));
     fs.copyFileSync(path.join(templateDir, 'example_2d.ts'), path.join(sceneDir, '_example_2d.ts'));
+    const cave = path.join(templateDir, 'example_crystal_cave.ts');
+    if (fs.existsSync(cave)) fs.copyFileSync(cave, path.join(sceneDir, '_example_crystal_cave.ts'));
+    const lib = path.join(templateDir, 'lib');
+    if (fs.existsSync(lib)) fs.cpSync(lib, path.join(sceneDir, 'lib'), { recursive: true });
   }
 
   // Notes file for the concept and revision log.

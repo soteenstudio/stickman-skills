@@ -12,11 +12,16 @@
  *   node pipeline/sa.ts gaittest                          walk/run PHYSICS test
  *   node pipeline/sa.ts holdtest                          HOLD/REACH hand IK, board & hair test
  *   node pipeline/sa.ts perftest [--babylon]               heavy-scene render SPEED test
+ *   node pipeline/sa.ts qatest [--no-engine]               quality-gate self-test (script, storyboard, camera, spatial)
  *   node pipeline/sa.ts new <name> --audio a.mp3 [--transcript t.json | --script script.txt]
  *                              [--aspect 9:16 --res 1080p --fps 30 --root DIR --backend blender|babylon|lite]
  *   node pipeline/sa.ts words <project> --transcript t.json
  *   node pipeline/sa.ts align <project> --audio audio/narration.mp3 --script script.txt
  *   node pipeline/sa.ts captions <project> [--max-words 2]
+ *   node pipeline/sa.ts scriptqc <project> [--script script.txt] [--strict] [--fix]   proofread + caption sync
+ *   node pipeline/sa.ts storyqc <project> [--strict]        continuity / style guide / transition gate
+ *   node pipeline/sa.ts sceneaudit <project> [--scenes s03] [--intersections]
+ *                                                          live camera framing + spatial audit
  *   node pipeline/sa.ts show <project> [--from 0 --to 20]
  *   node pipeline/sa.ts build <project>                    storyboard.json → timeline.json
  *   node pipeline/sa.ts stills <project> 1.2,4,9.5 [--overview] [--res 720p]
@@ -25,10 +30,12 @@
  *   node pipeline/sa.ts qc <project> [--video file.mp4]
  *   node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title] [--budget 270]
  *   node pipeline/sa.ts preview <project>                  interactive preview server in the browser
+  node pipeline/sa.ts visuals                           list the character reference sheets to open first
  *
  * Prerequisites: Node.js ≥ 22.18 (native TypeScript), FFmpeg, and the skill dependencies (`pnpm install`).
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SKILL_ROOT, startServer, isMain, eprint } from './shared.ts';
@@ -47,11 +54,16 @@ const HELP = `Stickman Skill (SoTeen Studio) - one entry point for every command
   node pipeline/sa.ts gaittest                           walk/run PHYSICS (soles planted, no sliding)
   node pipeline/sa.ts holdtest                           hand HOLD/REACH (IK), character board, head & hair
   node pipeline/sa.ts perftest [--babylon]               heavy-scene render SPEED (catches drastic slowdown)
+  node pipeline/sa.ts qatest [--no-engine]               quality-gate self-test (script, storyboard, camera, spatial)
   node pipeline/sa.ts new <name> --audio a.mp3 [--transcript t.json | --script script.txt]
                                  [--aspect 9:16 --res 1080p --fps 30 --root DIR]
   node pipeline/sa.ts words <project> --transcript t.json
   node pipeline/sa.ts align <project> --audio audio/narration.mp3 --script script.txt
   node pipeline/sa.ts captions <project> [--max-words 2]
+  node pipeline/sa.ts scriptqc <project> [--script script.txt] [--strict] [--fix]   proofread + caption sync
+  node pipeline/sa.ts storyqc <project> [--strict]        continuity / style guide / transition gate
+  node pipeline/sa.ts sceneaudit <project> [--scenes s03] [--intersections]
+                                                         live camera framing + spatial audit
   node pipeline/sa.ts show <project> [--from 0 --to 20]   word+time table for picking scene cuts
   node pipeline/sa.ts build <project>                    storyboard.json → timeline.json
   node pipeline/sa.ts stills <project> 1.2,4,9.5 [--overview] [--res 720p]
@@ -60,6 +72,7 @@ const HELP = `Stickman Skill (SoTeen Studio) - one entry point for every command
   node pipeline/sa.ts qc <project> [--video file.mp4]
   node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title]   full pipeline
   node pipeline/sa.ts preview <project>                  interactive preview server in the browser
+  node pipeline/sa.ts visuals                           list the character reference sheets to open first
 
 Every command runs on Node.js (native TypeScript) - no Python is involved
 (except the Blender render script, which runs inside Blender).
@@ -74,6 +87,9 @@ const MODULES: Record<string, { mod: string; prepend?: string[] }> = {
   show: { mod: './cue.ts', prepend: ['show'] },
   build: { mod: './cue.ts', prepend: ['build'] },
   align: { mod: './align.ts' },
+  scriptqc: { mod: './scriptqc.ts' },
+  storyqc: { mod: './storyqc.ts' },
+  sceneaudit: { mod: './sceneaudit.ts' },
   blender: { mod: './blender.ts' },
   render: { mod: './raster.ts' },
   encode: { mod: './mux.ts' },
@@ -92,7 +108,19 @@ const TESTS: Record<string, string> = {
   layercompare: 'parity',
   layerfuzz: 'fuzz',
   layertest: 'layers',
+  qatest: 'qa',
 };
+
+/** Print the visual reference sheets so the AI knows exactly what to open. */
+function visuals(): number {
+  const dir = path.join(SKILL_ROOT, 'assets', 'visuals');
+  if (!fs.existsSync(dir)) { eprint(`visuals folder not found: ${dir}`); return 1; }
+  const files = fs.readdirSync(dir).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).sort();
+  console.log('Buka file ini dengan Read tool SEBELUM mendesain karakter/pose/ekspresi:');
+  for (const f of files) console.log(`  ${path.join(dir, f)}`);
+  console.log('Acuan: pose sheet (silhouette), expression grid (wajah), wardrobe grid (identitas).');
+  return 0;
+}
 
 /** Serve the project and keep running until Ctrl+C. */
 async function preview(rest: string[]): Promise<number> {
@@ -127,6 +155,7 @@ async function main(): Promise<number> {
   }
 
   if (cmd === 'preview') return preview(rest);
+  if (cmd === 'visuals') return visuals();
 
   // Test suites live in ../specs/.
   const testFile = TESTS[cmd];

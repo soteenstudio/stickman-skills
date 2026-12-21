@@ -18,6 +18,7 @@ Adegan boleh `import` modul lokal project (mis. `import { livingRoom } from './l
 | Nama | Keterangan |
 |---|---|
 | `S.duration`, `S.width`, `S.height`, `S.aspect`, `S.fps` | info adegan/render |
+| `S.continuity` / `S.styleGuide` | blok continuity & style dari `storyboard.json` (nama, warna subtitle, palette, framing) |
 | `S.words` | kata dalam adegan `[{text,start,end}]` (waktu lokal) |
 | `S.at('kata', n=1, 'start'\|'end')` | waktu lokal kemunculan ke-n kata itu (sinkron aksi ↔ narasi) |
 | `S.span('frasa beberapa kata')` | `[mulai, selesai]` lokal frasa |
@@ -27,6 +28,7 @@ Adegan boleh `import` modul lokal project (mis. `import { livingRoom } from './l
 | `S.envelope(t,t0,t1,in,out)` | naik-tahan-turun 0..1 |
 | `S.shake(t,t0,dur,amp,freq)` | getaran teredam |
 | `S.track(keys)` | track keyframe `[{t, v, ease, hold}]` → fungsi `f(t)` |
+| `S.follow(source, {delay, damp})` | overlapping action: salinan track yang tertinggal & teredam (rambut, properti, kepala) |
 | `S.Ease` / `S.getEase` | easing: linear, in/out/inOut Quad/Cubic/Quart/Quint/Expo/Sine/Back, outElastic, outBounce, camera, whip |
 | `S.M` | math: clamp, lerp, v3, deg, noise1, fbm1, shade, mixColor, rng |
 | `S.rand()` | acak deterministik per adegan (`S.rand.range(a,b)`, `.int`, `.pick`) — **jangan pakai Math.random** |
@@ -69,12 +71,23 @@ Adegan boleh `import` modul lokal project (mis. `import { livingRoom } from './l
 
 `W.worldPos(objOrId, offset)` → posisi dunia.
 
+### Penempatan & audit spasial
+```js
+W.supportY(x, z, { maxY });          // tinggi permukaan padat di bawah titik (lantai = 0)
+W.anchor(obj, { on: meja, gap: 0.01 }); // snap alas objek ke permukaan / objek lain
+W.aabb(obj);                        // { lo, hi } bounding box world-space
+W.audit({ intersections: false });   // { ok, issues }: melayang, tertanam, tumpang tindih
+```
+- Semua objek/karakter punya pijakan fisik. Jangan menaruh benda "dekat" permukaan - pakai `W.anchor`.
+- `W.audit()` mengabaikan objek ber-parent, decal, layer 0/2, sprite efek, dan objek `float:true`.
+- Intersection check opsional (default mati) karena kristal/rock memang saling menembus.
+
 ### Prefab `S.props` (semua mengembalikan group; opsi umum `pos, rotY, scale, parent, id`)
 `room(W,{w,d,h,wall,floor,floorStyle:'wood',checker,rug,stripes,ceiling})` → `{group, floor, back, left, right}` ·
 `windowOn(W, wall, {x,y,size,sky,curtain,moon,scene})` · `doorOn(W, wall, {x,color})` · `frameOn(W, wall, {x,y,size,bg,accent,art})` · `wallDecal(W, wall, {x,y,size,draw})` ·
 `couch` · `table` · `chair` · `lamp({on})` · `fridge` · `bed` · `crate` · `tree` · `bush` · `house` → `{group, body, roof}` · `ground({color,hills})` · `cloud` · `sign({text})` ·
 `car({color, lights})` → `{group, body}` (sedan, depan = +X; cat mobil, krom, kaca, karet) · `lampPost({h, on})` ·
-`stringLights({from, to, n, sag, colors})` (lampu hias tali) · `tube(W, a, b, {r, color, mat})` (pipa/rel/kabel dari titik a ke b).
+`stringLights({from, to, n, sag, colors})` (lampu hias tali) · `tube(W, a, b, {r, color, mat})` (pipa/rel/kabel dari titik a ke b) · `crystalCluster({h, n, colors, seed, lightIntensity})` (kristal berfaset: prisma hex, core menyala, rim, contact shadow) · `satchel({w, h, color, trim})` (tas dengan flap, tali bahu, gesper; kembalikan `{group, body, straps, buckle}` untuk di-attach ke tangan).
 Ini titik awal — **buat objek baru sendiri** bila cerita butuh (kapal, benteng, gerobak, guci perunggu, dll.) dari primitif/extrude/mesh/sprite.
 
 ### Karakter
@@ -115,6 +128,8 @@ hero.extra = (ctx, joints, t, sizePx) => { /* gambar tambahan (keringat, tanda t
 ```
 Karakter digambar sebagai billboard 2D yang otomatis menghadap kiri/kanan/depan/belakang relatif kamera (gaya "2D di ruang 3D").
 
+**Identitas karakter:** setiap karakter wajib punya `name` unik dan `captionColor` unik di `storyboard.continuity.characters` (bukan sekadar disebut "stickman"). Warna subtitle dipakai otomatis bila chunk caption punya `speaker` (id karakter) dan `captionStyle.colors` diisi. Referensi desain: `assets/visuals/` (pose sheet, expression grid, wardrobe grid).
+
 **Posisi karakter & layer** (agar tidak tertutup objek secara salah):
 - Karakter = papan TEGAK tipis tepat di `pos` (kaki). Objek padat di antara kamera dan `pos` akan menutupinya, seperti di dunia nyata.
 - Jangan menaruh `pos` di DALAM objek padat (kursi, meja, sofa): papan akan terpotong oleh setengah objek di depannya.
@@ -143,7 +158,7 @@ Arah pandang tanpa menoleh: `hero.face([{ t, look:[x,y] }])`.
 
 **Ekspresi**: `eyes`: normal, closed, happy, wide, half, dead, star, angry · `mouth`: flat, smile, grin, open, o, frown, smirk, wavy, scream, none · `brows`: angry, sad, worried, raised, flat · `look:[x,y]`.
 
-**Style**: `skin, shirt, body:'shirt'|'stick', belt, buckle, badge, hat:'cap'|'beanie'|'helmet'|'tophat'|'headband'|'bandana', hatColor, hatAccent, hair, hairColor, headShape:'bean'|'round', glasses, beard:'full'|'stubble'|'mustache', beardColor, cheeks, line, lineW, headR, scale`.
+**Style**: `skin, shirt, body:'shirt'|'stick', belt, buckle, badge, hat:'cap'|'beanie'|'helmet'|'tophat'|'headband'|'bandana', hatColor, hatAccent, hair, hairColor, headShape:'bean'|'round', glasses, beard:'full'|'stubble'|'mustache', beardColor, cheeks, line, lineW, headR, rim (warna rim light, mis. '#9fc4ff'), scale`.
 
 **Kepala & rambut** (gaya referensi): kepala default `headShape:'bean'` — sedikit kotak membulat, pipi lebih lebar
 dari ubun-ubun (bukan bulat sempurna). Rambut = **massa padat** menempel di kepala dengan poni & cambang, default
@@ -154,16 +169,24 @@ saat menoleh, rambut menutupi belakang kepala (mata tidak pernah tertutup). Beda
 
 ### Kamera 3D
 ```js
-cam.shot(t, { target, yaw, pitch, dist, fov, roll, ease });   // orbit di sekitar target (gerak melengkung otomatis)
-cam.at(t,   { pos:[x,y,z], target, fov, ease });               // posisi eksplisit
+cam.shot(t, { target, yaw, pitch, dist, fov, roll, ease, cut }); // orbit di sekitar target (gerak melengkung otomatis)
+cam.at(t,   { pos:[x,y,z], target, fov, ease, cut });           // posisi eksplisit
+cam.fit(t,  { target, yaw, pitch, fov, cut });                  // jarak DIHITUNG dari tinggi subjek + safe margin
 cam.hold(t, 0.3);                                              // tahan sebentar (handheld tetap hidup)
 cam.shake(t, 0.4, 0.05);                                       // guncangan
-meta.camera = { handheld: { amp:0.025, rot:0.35, freq:0.32 }, defaults:{ fov:45 } }
+cam.audit({ duration });                                       // {ok, issues}: pacing + zoom + framing semua karakter
+meta.camera = { handheld: { amp:0.025, rot:0.35, freq:0.32 }, defaults:{ fov:45 }, aspect: 9/16 }
 ```
 `target` bisa: `[x,y,z]`, karakter (otomatis setinggi dada), id/objek, atau `{obj, offset:[x,y,z]}`.
-`yaw` 0 = kamera di depan (+Z) target, 90 = di kanan (+X). `pitch` + = dari atas. `ease` = easing segmen yang **berakhir** di key itu (default `'camera'`).
+`yaw` 0 = kamera di depan (+Z) target, 90 = di kanan (+X). `pitch` + = dari atas. `ease` = easing segmen yang **berakhir** di key itu (default `'camera'`; pakai `cameraSmooth` untuk zoom/push-in).
 
-Pola referensi: `A (shot) → B (shot, arc) → hold 0.3 → zoom-in (dist kecil, fov sempit) → C`.
+`cut: true` = potongan keras: frame menahan pose key sebelumnya sampai waktu key ini, lalu langsung pindah. Wajib saat target berganti (mis. dari karakter A ke B) agar kamera tidak menyapu melewati mereka.
+
+`cam.fit` memusatkan karakter target di tengah frame secara default; `center:false` mempertahankan aim dada. Jarak selalu memenuhi margin aman (atas 7%, bawah 10%, samping 6%) untuk FOV dan aspect yang dipakai.
+
+Aturan gerak: segmen ≥ 0.24 s, rasio jarak ≤ 2.2×, ΔFOV ≤ 14°, Δyaw ≤ 150°, Δpitch ≤ 45° per segmen. `whip` hanya untuk transisi, bukan `ease` shot. `cam.audit()` memeriksa semua karakter yang terlihat pada setiap key dan midpoint - lihat juga `pipeline/sceneaudit.ts`.
+
+Pola referensi: `A (shot) -> B (shot, arc) -> hold 0.3 -> zoom-in (dist kecil, fov sempit, ease inOutCubic) -> C`.
 
 ---
 
@@ -187,7 +210,8 @@ Prefab 2D (`S.props2d`): `roomBackdrop, window2d, door2d, couch2d, table2d, tree
 { "title":"judul", "fps":30, "aspect":"9:16", "resolution":"1080p", "audio":"audio/narration.mp3",
   "backend3d":"babylon", "mode":"3d",
   "defaultTransition": { "type":"whip", "dur":0.35, "dir":"left" },
-  "captionStyle": { "y":0.70, "sizeRel":0.062, "uppercase":false, "highlight":"#ffd23f" },
+  "captionStyle": { "y":0.70, "sizeRel":0.062, "uppercase":false, "highlight":"#ffd23f",
+                    "colors": { "anak":"#ffb347", "teman":"#6bd0ff" } },
   "grade": { "vignette":0.22 },
   "scenes": [
     { "id":"s01", "startWord":0, "notes":"HOOK" },
@@ -195,8 +219,10 @@ Prefab 2D (`S.props2d`): `roomBackdrop, window2d, door2d, couch2d, table2d, tree
     { "id":"s03", "start":12.4, "mode":"2d", "backend":"lite" }
   ] }
 ```
-Transisi: `cut, crossfade, whip (dir: left|right|up|down), zoom, slide, flash, iris, dip`. `lead` (default 0.12 dtk) memajukan potongan sedikit sebelum kata diucapkan.
+Transisi: `cut, crossfade, whip (dir: left|right|up|down), zoom, slide, flash, iris, dip`. `lead` (default 0.12 dtk) memajukan potongan sedikit sebelum kata diucapkan. Opsional: `ease` (default halus per tipe), `blur` (khusus whip, default 0.18).
 `backend3d`: `blender` (Blender Eevee semi-realistis; Claude Code + komputer mumpuni, lihat bagian *Blender*) · `babylon` (gagal bila Babylon.js tidak ada) · `lite` (rekomendasi Claude.ai chat / bila Babylon.js tidak bisa diinstal) · `auto` (Babylon.js bila ada, jika tidak Lite3D). Urutan pemilihan: SKILL.md bagian 2.
+
+Blok kualitas opsional (divalidasi `sa.ts storyqc`): `continuity` (palette karakter terkunci; wardrobe wajib `trigger`/`prop`; props wajib `silhouette`+`anchor`+`detail`), `styleGuide` (`palette`, `saturationCap`, `valueHierarchy`, `rimLight`, `contactShadow`, `texture`, `characterLanguage`, `framing`), `scenes[].beats` (aksi/reaksi spesifik), `scenes[].camera.shots`, `scenes[].location`. Contoh lengkap: `templates/project/storyboard.example.json`; aturan: `manual/quality-gates.md`.
 
 ---
 

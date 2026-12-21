@@ -27,6 +27,7 @@ export const DEFAULT_STYLE = {
   body: 'shirt', // 'shirt' (colored torso) | 'stick' (classic line)
   shirt: '#2fa39a',
   shirtShade: true,
+  rim: null, // rim-light color (e.g. '#9fc4ff') - optional style unification
   belt: null, // e.g. '#1a1a1a'
   buckle: null, // e.g. '#f2c230'
   hands: 'ball', // 'ball' | 'none'
@@ -445,6 +446,20 @@ export function drawStickman(ctx, x, y, size, st: any = {}) {
     ctx.strokeStyle = S.line;
     ctx.stroke();
 
+    if (S.rim) { // thin rim light on the lit edge, clipped to the torso
+      ctx.save();
+      ctx.clip();
+      ctx.globalAlpha = 0.4;
+      ctx.strokeStyle = S.rim;
+      ctx.lineWidth = 0.014;
+      ctx.beginPath();
+      const rimX = (st.flip ? -1 : 1) * w * 0.36;
+      ctx.moveTo(rimX, torsoTop + 0.01);
+      ctx.lineTo(rimX, torsoTop + S.torsoLen);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (S.backpack && !back) { // strap
       ctx.lineWidth = 0.012;
       ctx.beginPath();
@@ -583,6 +598,19 @@ function renderHead(ctx, r, S, st) {
 
   headPath(ctx, r, S.headShape);
   ctx.stroke();
+
+  if (S.rim && !back) { // rim light on the head, clipped to its silhouette
+    ctx.save();
+    headPath(ctx, r, S.headShape, 0.98);
+    ctx.clip();
+    ctx.globalAlpha = 0.45;
+    ctx.strokeStyle = S.rim;
+    ctx.lineWidth = r * 0.09;
+    ctx.beginPath();
+    ctx.arc(-fl * r * 0.3, -r * 0.08, r * 0.98, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   if (back) {
     renderHair(ctx, r, S, 0, true, turn, st.seed, 1, fl);

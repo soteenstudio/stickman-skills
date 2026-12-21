@@ -38,6 +38,9 @@ python "$SKILL_DIR/asr.py" --input narration.mp3 --output transcript.json --word
 # Domain terms help the decoder get names right
 python "$SKILL_DIR/asr.py" --input narration.mp3 --output transcript.json --prompt "stickman, Babylon.js, Lite3D"
 
+# Glossary (same JSON as the stickman skill): canonical prompt + advisory warnings
+python "$SKILL_DIR/asr.py" --input narration.mp3 --output transcript.json --glossary glossary.json --word-timestamps
+
 # Other language / auto-detect
 python "$SKILL_DIR/asr.py" --input narration.mp3 --output transcript.json --language auto
 

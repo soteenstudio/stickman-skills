@@ -6,7 +6,7 @@ Video: amusement park & roller coaster (day → night → opening) · pirate shi
 
 | Attribute | Finding |
 |---|---|
-| Format | 1080×1920, 30 fps, ±63–65 min |
+| Format | 1080×1920, 30 fps, ±63-65 s |
 | Style | **semi-realistic**: 3D PBR environment (wood plank texture, metal frame, tall grass, water surface with waves), soft sun shadow, GI/AO in corners, bloom on decorative lights & moon, mild depth of field |
 | Character | stickman 2D cartoon (white large head, thick black outline) — contrast with realistic environment; slightly lit, never completely dark |
 | Night | dark blue sky + moon, drifting warm lights (bloom), dark grass; character remains readable |

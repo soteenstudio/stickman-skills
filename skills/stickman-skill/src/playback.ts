@@ -5,11 +5,11 @@
 
 import * as M from './lib/num.js';
 import { Ease, getEase } from './lib/curves.js';
-import { track, tween, prog, envelope, pop, shake } from './lib/tracks.js';
+import { track, tween, prog, envelope, pop, shake, follow } from './lib/tracks.js';
 import { createWorld } from './space/scene.js';
 import { createLite3D } from './space/canvas3d.js';
 import { createBlenderExport } from './space/blender_dump.js';
-import { createCamera3D } from './view/camera.js';
+import { CAMERA_POLICY, createCamera3D } from './view/camera.js';
 import { createStage2D } from './flat/stage2d.js';
 import { drawStickman, POSES, proceduralPose } from './figure/figure.js';
 import * as props3d from './props/shapes3d.js';
@@ -106,7 +106,9 @@ function makeContext(scene, cfg, W, H): any {
     at,
     span,
     notes: scene.notes || '',
-    M, Ease, getEase, track, tween, prog, envelope, pop, shake,
+    continuity: cfg.continuity || null,
+    styleGuide: cfg.styleGuide || null,
+    M, Ease, getEase, track, tween, prog, envelope, pop, shake, follow,
     POSES, proceduralPose, drawStickman,
     props: props3d, props3d, props2d,
     rand: M.rng(scene.seed || [...scene.id].reduce((a, c) => a + c.charCodeAt(0), 0)),
@@ -126,7 +128,16 @@ async function buildScene(scene, cfg, opts: any = {}) {
 
   if (mode === '3d') {
     const world = createWorld(mod.meta?.world || {});
-    const cam = createCamera3D(world, mod.meta?.camera || {});
+    const framing = cfg.styleGuide?.framing || {};
+    const camOpts: any = { aspect: W / H, ...(framing.camera || {}), ...(mod.meta?.camera || {}) };
+    camOpts.policy = {
+      ...(framing.policy || {}),
+      ...(framing.safe ? { safe: { ...CAMERA_POLICY.safe, ...framing.safe } } : {}),
+      ...(camOpts.policy || {}),
+    };
+    const cam = createCamera3D(world, camOpts);
+    inst.world = world;
+    inst.cam = cam;
     Object.assign(ctx, { mode, W: world, world, cam });
     const hooks = (await mod.default(ctx)) || {};
 
@@ -207,6 +218,14 @@ async function buildScene(scene, cfg, opts: any = {}) {
       if (hooks.overlay) hooks.overlay(canvas.getContext('2d'), t, W, H);
     };
 
+    // Static quality audit (used by `sa.ts sceneaudit`): camera pacing /
+    // framing and spatial grounding. Nothing is rendered or mutated.
+    inst.audit = (opts: any = {}) => ({
+      id: scene.id,
+      camera: cam.audit({ duration: scene.end - scene.start, ...(opts.camera || {}) }),
+      spatial: world.audit({ intersections: !!opts.intersections, ...(opts.spatial || {}) }),
+    });
+
     if (inst.backend === 'babylon' && backend.isReady) {
       // Babylon compiles shaders on a later task, so the very first draw can
       // be blank (check --test, a still at t=0). Warm up until ready.
@@ -248,20 +267,21 @@ function drawBlurCopies(ctx, img, dx, dy, n = 14) {
 /** Composite scene B over scene A with progress p using transition `tr`. */
 function composite(ctx, W, H, A, B, p, tr) {
   const type = tr.type || 'cut';
+  const q = Math.max(0, Math.min(1, p));
   ctx.save();
   ctx.clearRect(0, 0, W, H);
 
   if (type === 'crossfade' || type === 'dissolve') {
     ctx.drawImage(A, 0, 0);
-    ctx.globalAlpha = getEase('inOutSine')(p);
+    ctx.globalAlpha = getEase(tr.ease || 'inOutSine')(q);
     ctx.drawImage(B, 0, 0);
   } else if (type === 'whip') {
     // Fast slide with motion blur - a camera whip into the next scene.
     const dir = tr.dir || 'left';
     const sx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0;
     const sy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
-    const e = getEase('inOutQuint')(p);
-    const blur = Math.sin(p * Math.PI) * 0.18;
+    const e = getEase(tr.ease || 'inOutQuint')(q);
+    const blur = Math.sin(q * Math.PI) * (tr.blur ?? 0.18);
     const offA = [sx * e * W, sy * e * H];
     const offB = [sx * (e - 1) * W, sy * (e - 1) * H];
 
@@ -272,11 +292,11 @@ function composite(ctx, W, H, A, B, p, tr) {
     drawBlurCopies(ctx, B, -sx * blur * W, -sy * blur * H);
   } else if (type === 'zoom') {
     // Zoom-through.
-    const e = getEase('inOutCubic')(p);
+    const e = getEase(tr.ease || 'inOutCubic')(q);
     ctx.save();
     ctx.translate(W / 2, H / 2);
     ctx.scale(1 + e * 1.6, 1 + e * 1.6);
-    ctx.globalAlpha = 1 - getEase('inQuad')(p);
+    ctx.globalAlpha = 1 - getEase('inQuad')(q);
     ctx.drawImage(A, -W / 2, -H / 2);
     ctx.restore();
 
@@ -284,30 +304,30 @@ function composite(ctx, W, H, A, B, p, tr) {
     ctx.translate(W / 2, H / 2);
     const s = 0.6 + 0.4 * e;
     ctx.scale(s, s);
-    ctx.globalAlpha = getEase('outQuad')(p);
+    ctx.globalAlpha = getEase('outQuad')(q);
     ctx.drawImage(B, -W / 2, -H / 2);
     ctx.restore();
   } else if (type === 'slide') {
-    const e = getEase('inOutCubic')(p);
+    const e = getEase(tr.ease || 'inOutCubic')(q);
     const sx = tr.dir === 'right' ? 1 : -1;
     ctx.drawImage(A, sx * e * W * 0.35, 0);
     ctx.drawImage(B, sx * (e - 1) * W, 0);
   } else if (type === 'flash') {
-    ctx.drawImage(p < 0.5 ? A : B, 0, 0);
-    ctx.globalAlpha = Math.sin(p * Math.PI);
+    ctx.drawImage(q < 0.5 ? A : B, 0, 0);
+    ctx.globalAlpha = Math.sin(q * Math.PI);
     ctx.fillStyle = tr.color || '#fff';
     ctx.fillRect(0, 0, W, H);
   } else if (type === 'iris') {
     // Cartoon/binos iris opening.
     ctx.drawImage(A, 0, 0);
     ctx.beginPath();
-    ctx.arc(W / 2, H / 2, Math.hypot(W, H) * 0.5 * getEase('inOutCubic')(p), 0, Math.PI * 2);
+    ctx.arc(W / 2, H / 2, Math.hypot(W, H) * 0.5 * getEase(tr.ease || 'inOutCubic')(q), 0, Math.PI * 2);
     ctx.clip();
     ctx.drawImage(B, 0, 0);
   } else if (type === 'dip') {
     const c = tr.color || '#000';
-    ctx.drawImage(p < 0.5 ? A : B, 0, 0);
-    ctx.globalAlpha = 1 - Math.abs(p * 2 - 1);
+    ctx.drawImage(q < 0.5 ? A : B, 0, 0);
+    ctx.globalAlpha = 1 - Math.abs(q * 2 - 1);
     ctx.fillStyle = c;
     ctx.fillRect(0, 0, W, H);
   } else {
@@ -482,6 +502,19 @@ window.__frame = async (i, quality = 0.95) => {
 };
 
 window.__state = state;
+
+/**
+ * Static quality audit of scene i (used by `sa.ts sceneaudit`):
+ * camera pacing + live framing, and spatial grounding of objects.
+ * Nothing is rendered; the scene module is built once and reused.
+ */
+window.__auditScene = async (i, opts: any = {}) => {
+  const entry = state.scenes[i];
+  if (!entry) throw new Error(`scene index ${i} does not exist`);
+  const built = await inst(i);
+  if (!built.audit) return { id: entry.sc.id, camera: null, spatial: null };
+  return built.audit(opts);
+};
 
 // ---------------------------------------------------------------------------
 // Blender export API (used by pipeline/blender.ts)

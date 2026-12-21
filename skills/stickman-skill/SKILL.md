@@ -39,8 +39,19 @@ Supporting documents (read as needed, not all at once):
 | `art-direction/style.md` | Visual rules, camera, captions, transitions (from references) | **Required** before conceptualizing scenes |
 | `art-direction/writing.md` | Script rules: hooks, flow, language style | When writing script |
 | `manual/workflow.md` | Each step, revisions, troubleshooting | When problems / revisions arise |
+| `manual/quality-gates.md` | Schemas + commands for script/framing/continuity/style gates | **Required** before generating or revising a video |
 | `manual/architecture.md` | Engine architecture, renderer, file formats | When modifying / extending engine |
 | `reference-notes/` | User's video reference analysis notes | When determining style |
+| `assets/visuals/` | PNG reference sheets: stickman poses, 16 expressions, chibi wardrobe grid | **Open all three** before designing any character, pose or expression |
+
+**Visual reference sheets (mandatory start of every animation):** open
+`assets/visuals/Minimal Stickman Pose Sheet.png`,
+`assets/visuals/Minimalist 16-Face Expression Grid.png` and
+`assets/visuals/Chibi Wardrobe Outfit Grid.png` with the file reader before
+writing the first character (or run `sa.ts visuals` to list them). Use them as a vocabulary (silhouette, pose,
+expression, wardrobe), not as assets to ship: never copy the images into the
+video and never trace them exactly - translate them into code
+(`W.character` styles, `POSES`, `expr`, `props`).
 
 ---
 
@@ -143,7 +154,7 @@ Set in `storyboard.json`: `"backend3d": "blender"` (Blender Eevee), `"babylon"` 
 
 **Per-sentence animation rules (prioritized for best quality):**
 
-1. **Sentence 1 (Hook, ≤ 5 min):** Immediately enter unusual/action that raises "why?" — one clear visual moment. Must be animatable (character action, object move).
+1. **Sentence 1 (Hook, ≤ 5 s):** Immediately enter unusual/action that raises "why?" — one clear visual moment. Must be animatable (character action, object move).
 2. **Sentences 2–3:** Reaction/laughter from other characters + escalation (1–2 visual steps). Visible emotion change.
 3. **Sentences 4–5:** Twist/revelation — answers hook. May be subtle ("You see…" or left for viewer to conclude).
 4. **Closing sentence:** Short (1–2 clauses), ironic closure of hook loop.
@@ -151,24 +162,31 @@ Set in `storyboard.json`: `"backend3d": "blender"` (Blender Eevee), `"babylon"` 
 **Animation quality non-negotiables:**
 
 - Every sentence = one clear visual moment (location + action + object). No abstract concepts without physical form.
-- Character face always forward (`facing:'front'` default) — back view only via explicit cut scene.
+- Character face always forward (`facing:'front'` default) - back view only via explicit cut scene.
 - Key story objects shown in close-up at least once per video.
-- Caption (1–2 words) at ±70% screen bottom — never cover face during close-up.
-- Camera: orbit/arc movement preferred; still pauses only ≤ 0.5 min.
-- Hand-held: always active (amp 0.02–0.03 m); `cam.hold(t, 0.3)` for brief pauses.
-- Hand objects MUST attach (`W.attach(object, hero, {hand,'both'})` or `hold 'both'`) — no fixed "near hand" coords.
-- Parallel solid surfaces ≥ 1 cm gap (≥ 5 cm for objects > 50 m from camera) — no z-fighting/flicker.
+- Caption (1-2 words) at ±70% screen bottom - never cover face during close-up.
+- Camera: orbit/arc movement preferred; still pauses only ≤ 0.5 s.
+- **Safe framing**: every visible character (main, secondary, adult) inside top 7% / bottom 10% / side 6% margins. Use `cam.fit`, never a guessed `dist`.
+- **Grounded staging**: every object/character rests on a surface or is attached to a hand/wall (`W.anchor`, `W.audit`) - no floating frogs, bags or crystals.
+- **Continuity**: character palette locked; wardrobe change needs a trigger/prop; props need silhouette + anchor + detail.
+- **Character identity**: every character has a unique NAME and a unique subtitle color (declared in `continuity.characters` + `captionStyle.colors`). Never call a character just "stickman" - stickman is the medium, not the name. Two characters may not share a subtitle color.
+- **One shading language**: shared toon ramp, rim light and contact shadow across characters, props and environment; background never brighter than the face.
+- Hand-held: always active (amp 0.02-0.03 m); `cam.hold(t, 0.3)` for brief pauses.
+- Hand objects MUST attach (`W.attach(object, hero, {hand,'both'})` or `hold 'both'`) - no fixed "near hand" coords.
+- Parallel solid surfaces ≥ 1 cm gap (≥ 5 cm for objects > 50 m from camera) - no z-fighting/flicker.
 - No two solid objects intersecting (Lite3D; Blender: use `decal:true` for attachments, `bend` for curved surfaces).
 
 **AI workflow for best results:**
 
-1. Write script matching table above (60-sec: 10–12 sentences is ideal sweet spot).
+1. Write script matching table above (60-sec: 10-12 sentences is ideal sweet spot).
 2. Use `sa.ts new <project> --audio ... --transcript ...` to build timeline.
-3. Verify word timing covers all sentences: `sa.ts show <project>`.
-4. Render stills check: `sa.ts stills <project> 0.5,1.5,3.0 --res 720p --overview`.
-5. Run QC: `sa.ts qc <project>` — check contact sheet for: clipped faces, penetration, caption position.
-6. If issues: edit only the affected `scenes/sXX.ts` and re-render (`sa.ts make <project> --scenes s03`).
-7. Export: `sa.ts make <project> --name <title>` → `exports/<title>_vN.mp4`.
+3. Proofread: `sa.ts scriptqc <project> --strict` - fix glossary errors, TTS `say`, caption sync.
+4. Verify word timing covers all sentences: `sa.ts show <project>`.
+5. Render stills check: `sa.ts stills <project> 0.5,1.5,3.0 --res 720p --overview`.
+6. Run QC: `sa.ts qc <project>` - check contact sheet for: clipped faces, penetration, caption position.
+7. Run `sa.ts sceneaudit <project>` - fix every `frame.clip.*` and `spatial.floating`.
+8. If issues: edit only the affected `scenes/sXX.ts` and re-render (`sa.ts make <project> --scenes s03`).
+9. Export: `sa.ts make <project> --name <title>` → `exports/<title>_vN.mp4`.
 
 ---
 
@@ -214,8 +232,10 @@ Follow this sequence. Create a task list so progress is visible.
    # without transcript:  ... --script script.txt   (using sa.ts align)
    node "$SKILL_DIR/pipeline/sa.ts" show <project>        # word index + time table
    ```
-4. **Concept & scene division** — write in `NOTES.md`: hook, flow, used environment, characters, key visual moment per sentence. Fill `storyboard.json`: one entry per scene with `startWord` (word index) or `startAt` (phrase). Follow `art-direction/style.md` (scenes ±2–6 min, change location = transition, same location = camera angle change).
-5. **Prepare characters, objects, environment** — use prefab (`S.props`) or create new objects with primitives. Environment used in multiple scenes → place in `scenes/lib/*.ts` and import from scene (example: `templates/project/scenes/lib/livingroom.ts`).
+   **Before TTS:** run `sa.ts scriptqc <project> --strict` and fix every error (glossary terms, TTS `say`, subtitle sync). Never render narration from an unproofread script.
+4. **Concept & scene division** - write in `NOTES.md`: hook, flow, used environment, characters, key visual moment per sentence. Fill `storyboard.json`: one entry per scene with `startWord` (word index) or `startAt` (phrase). Follow `art-direction/style.md` (scenes ±2-6 s, change location = transition, same location = camera angle change).
+   Curate, do not template: each scene needs `location`, ≥ 2 specific `beats` (action + reaction, no duplicate action across scenes), and optional `camera.shots`. Declare `continuity` (locked palettes, wardrobe triggers, prop specs) and `styleGuide` (palette, saturation cap, value hierarchy, rim light, contact shadow, character language). Run `sa.ts storyqc <project>`; the schema is in `manual/quality-gates.md`.
+5. **Prepare characters, objects, environment** - open `assets/visuals/` first (pose sheet, expression grid, wardrobe grid), then design each character with a unique NAME, a unique subtitle color and a distinct silhouette (hair/outfit/accessory). Use prefab (`S.props`) or create new objects with primitives. Environment used in multiple scenes → place in `scenes/lib/*.ts` and import from scene (example: `templates/project/scenes/lib/livingroom.ts`).
 6. **Animation code per scene** — `scenes/sXX.ts` (see `manual/api.md` + `templates/project/scenes/`). **Build environment first, then camera movement.**
 
    **Rules for correct layer ordering** (engine orders images from GEOMETRY — arrange objects as in real life):
@@ -232,11 +252,12 @@ Follow this sequence. Create a task list so progress is visible.
    - Check layout with `sa.ts stills <project> t --overview` before full render.
 
 7. **Set timeline, character movement, objects, camera** — sync with `S.at('word')` / `S.span('phrase')` so actions fall exactly on spoken word.
-8. **Render** — first check with a still frame, then render:
+8. **Render** - first check with a still frame, then render:
    ```bash
    node "$SKILL_DIR/pipeline/sa.ts" build <project>
    node "$SKILL_DIR/pipeline/sa.ts" stills <project> 0.5,2.1,4.0 --res 720p   # view with Read tool
    node "$SKILL_DIR/pipeline/sa.ts" stills <project> 3.0 --overview            # 3D top-down layout debug
+   node "$SKILL_DIR/pipeline/sa.ts" sceneaudit <project>                       # framing + grounding gate (all scenes)
    node "$SKILL_DIR/pipeline/sa.ts" make <project> --name <title>               # render + merge + audio + QC
    ```
 9–10. **Merge scenes + audio** — automatically done by `make` (`raster.ts` → `mux.ts`). Video duration = original audio duration.

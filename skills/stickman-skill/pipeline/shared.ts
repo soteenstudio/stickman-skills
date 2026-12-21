@@ -134,7 +134,11 @@ export function shaFiles(paths: Array<string | URL>, extra = ''): string {
 }
 
 export function loadJson<T = any>(p: string, def: T | null = null): T | null {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')) as T; } catch { return def; }
+  try {
+    let text = fs.readFileSync(p, 'utf8');
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1); // Windows editors often add a BOM
+    return JSON.parse(text) as T;
+  } catch { return def; }
 }
 
 export function saveJson(p: string, data: unknown): void {

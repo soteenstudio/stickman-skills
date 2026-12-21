@@ -4,7 +4,7 @@ Video: The Burglar Who Only Moved Furniture · Why Cashiers Keep Winning The Lot
 
 | Attribute | Finding |
 |---|---|
-| Format | 720×1280, 30 fps, 57.8–66.9 min, narration audio + thin background music |
+| Format | 720×1280, 30 fps, 57.8-66.9 s, narration audio + thin background music |
 | Character | round white large head with thick black outline, thin limb segments, capsule-colored body, identity attributes (police hat, beanie, helm with brim, glasses, beard) |
 | Environment | detailed interior home (striped wallpaper, figures, plants), box-kitchen floor, exterior house, stone fortress & grass field (ancient Asia), ship; warm lighting, night = blue + warm light source |
 | Camera | almost always moving: slow arc/orbit, slow push-in to face, low-angle, close-up key objects, wide establishing; very brief still pause |

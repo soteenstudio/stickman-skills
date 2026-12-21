@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { eprint, isMain, run, saveJson, which } from './shared.ts';
 import { sentences, type Word } from './cue.ts';
+import { glossaryPrompt, loadGlossary } from './glossary.ts';
 
 const SR = 16000;
 const HOP_SECONDS = 0.01;
@@ -70,17 +71,16 @@ function syllables(word: string): number {
 // ---------------------------------------------------------------------------
 
 /** Run the `whisper` CLI if installed. Returns [text, start, end] tuples or null. */
-function tryWhisper(audio: string): Array<[string, number, number]> | null {
+function tryWhisper(audio: string, prompt: string | null = null): Array<[string, number, number]> | null {
   const bin = which('whisper');
   if (!bin) return null;
 
   let tmpDir = '';
   try {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sa_asr_'));
-    const res = run(
-      [bin, audio, '--model', 'base', '--word_timestamps', 'True', '--output_format', 'json', '--output_dir', tmpDir],
-      { capture: true, timeout: 600000, check: false },
-    );
+    const args = [bin, audio, '--model', 'base', '--word_timestamps', 'True', '--output_format', 'json', '--output_dir', tmpDir];
+    if (prompt) args.push('--initial_prompt', prompt);
+    const res = run(args, { capture: true, timeout: 600000, check: false });
     if (res.status !== 0) return null;
 
     const file = fs.readdirSync(tmpDir).find((x) => x.endsWith('.json'));
@@ -106,7 +106,7 @@ function tryWhisper(audio: string): Array<[string, number, number]> | null {
 }
 
 /** Longest-common-subsequence blocks between two token lists. */
-function lcsBlocks(a: string[], b: string[]): Array<{ a: number; b: number; size: number }> {
+export function lcsBlocks(a: string[], b: string[]): Array<{ a: number; b: number; size: number }> {
   const n = a.length, m = b.length, width = m + 1;
   const dp = new Int32Array((n + 1) * width);
 
@@ -362,7 +362,8 @@ export async function main(argv: string[]): Promise<number> {
 
   // 1) ASR-based alignment when the whisper CLI exists.
   if (!a['no-asr']) {
-    const asr = tryWhisper(audio);
+    const prompt = glossaryPrompt(loadGlossary(project)) || null;
+    const asr = tryWhisper(audio, prompt);
     if (asr) {
       times = mapAsrToScript(tokens, asr);
       method = 'whisper';

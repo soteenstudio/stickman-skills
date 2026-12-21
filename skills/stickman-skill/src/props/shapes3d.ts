@@ -546,3 +546,100 @@ export function lampPost(W, p: any = {}) {
   }
   return g;
 }
+
+/**
+ * Faceted crystal cluster: tapered hex prisms with a bright inner core, a
+ * dark base rock, a contact shadow and an optional local light. Deliberately
+ * NOT a set of solid cones - silhouette, facets, core and grounding all read.
+ */
+export function crystalCluster(W, p: any = {}) {
+  const g = makeGroup(W, p);
+  const colors = p.colors || ['#63c6f2', '#9a7bf0', '#4fd8b8'];
+  const n = p.n ?? 5;
+  const h = p.h ?? 1.2;
+  const seed = p.seed ?? 1;
+  const rand = (i, k) => {
+    const x = Math.sin((i + 1) * 12.9898 + (k + 1) * 78.233 + seed * 37.719) * 43758.5453;
+    return x - Math.floor(x);
+  };
+
+  // Base rock the shards grow out of.
+  W.sphere({
+    parent: g, pos: [0, 0, 0], r: h * 0.32, scale: [1.6, 0.42, 1.3],
+    color: p.rock || '#2b2438', wSeg: 8, hSeg: 5, outline: false,
+  });
+
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rand(i, 1) * 0.7;
+    const rr = h * (0.06 + rand(i, 2) * 0.16);
+    const hh = h * (0.45 + rand(i, 3) * 0.75);
+    const tilt = (rand(i, 4) - 0.5) * 26;
+    const col = colors[i % colors.length];
+    const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+    const spin = rand(i, 6) * 360;
+
+    W.cylinder({
+      parent: g, pos: [x, 0, z], r: h * 0.09 * (0.7 + rand(i, 5)), rTop: h * 0.03,
+      h: hh, sides: 6, color: col, rot: [tilt, spin, tilt * 0.6], flat: true, smooth: false,
+    });
+    W.cylinder({
+      parent: g, pos: [x * 0.9, hh * 0.18, z * 0.9], r: h * 0.035, rTop: h * 0.012,
+      h: hh * 0.55, sides: 5, color: '#f4fbff', emissive: true, glow: p.glow ?? 3,
+      opacity: 0.55, rot: [tilt, spin, tilt * 0.6], outline: false,
+    });
+  }
+
+  // Hero shard with a lighter rim.
+  W.cylinder({ parent: g, pos: [0, 0, 0], r: h * 0.14, rTop: h * 0.04, h: h * 1.25, sides: 6, color: colors[0], flat: true, smooth: false });
+  W.cylinder({
+    parent: g, pos: [h * 0.02, 0.02, -h * 0.02], r: h * 0.05, rTop: h * 0.015,
+    h: h * 0.8, sides: 5, color: '#ffffff', emissive: true, glow: 4, opacity: 0.35, outline: false,
+  });
+
+  // Contact shadow so the cluster sits on its surface instead of hovering.
+  W.sprite({
+    parent: g, pos: [0, 0.012, 0], size: [h * 1.5, h * 0.5], anchor: 'center',
+    draw: (ctx) => {
+      const gr = ctx.createRadialGradient(0, 0, 0.02, 0, 0, 0.9);
+      gr.addColorStop(0, 'rgba(0,0,0,0.32)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.ellipse(0, 0, 0.9, 0.28, 0, 0, Math.PI * 2); ctx.fill();
+    },
+  });
+
+  if (p.light !== false) {
+    W.light({ parent: g, pos: [0, h * 0.8, 0], color: colors[0], radius: h * 1.4, intensity: p.lightIntensity ?? 0.55 });
+  }
+  return g;
+}
+
+/**
+ * Satchel with a real silhouette, shoulder straps and hardware - the
+ * replacement for a plain colored oval "bag". Returns { group, body, straps,
+ * buckle } so a scene can attach the group to a hand/shoulder:
+ *
+ *   const bag = props.satchel(W, { pos: [0, 1, 0] });
+ *   W.attach(bag.group, hero, { hand: 'both', from: tGive });
+ */
+export function satchel(W, p: any = {}) {
+  const g = makeGroup(W, p);
+  const w = p.w ?? 0.42, h = p.h ?? 0.34, d = p.d ?? 0.16;
+  const leather = p.color || '#b06a2c';
+  const trim = p.trim || '#7a4318';
+
+  const body = W.box({ parent: g, size: [w, h, d], pos: [0, h / 2, 0], color: leather, anchor: 'bottom' });
+  // flap with a soft edge
+  W.box({ parent: g, size: [w * 1.02, h * 0.42, d * 1.05], pos: [0, h * 0.86, 0], color: trim, anchor: 'center' });
+  // shoulder straps
+  const straps = [
+    tube(W, [-w * 0.34, h * 0.8, 0], [-w * 0.08, h * 1.85, 0], { r: 0.018, color: trim, parent: g }),
+    tube(W, [w * 0.34, h * 0.8, 0], [w * 0.08, h * 1.85, 0], { r: 0.018, color: trim, parent: g }),
+  ];
+  // buckle + stitching
+  const buckle = W.box({ parent: g, size: [0.07, 0.05, 0.025], pos: [0, h * 0.55, d * 0.56], color: p.buckle || '#ffd23f', anchor: 'center' });
+  for (let i = -2; i <= 2; i++) {
+    W.box({ parent: g, size: [0.012, 0.012, 0.012], pos: [i * w * 0.16, h * 0.18, d * 0.56], color: '#f6e3b0', anchor: 'center' });
+  }
+  return { group: g, body, straps, buckle };
+}

@@ -28,6 +28,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -237,6 +238,56 @@ def is_silent(audio: np.ndarray, threshold: float = 1e-4) -> bool:
     if audio is None or len(audio) == 0:
         return True
     return float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) < threshold
+
+
+# ---------------------------------------------------------------------------
+# Glossary (same JSON format as the stickman skill's scriptqc)
+# ---------------------------------------------------------------------------
+
+def load_glossary(path: str) -> dict:
+    """Read a glossary JSON: {terms:[{canonical, aliases, kind}], hazards:[{text}]}."""
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if not isinstance(doc, dict):
+        raise ValueError("glossary must be a JSON object")
+    return doc
+
+
+def glossary_prompt(glossary: dict, max_chars: int = 220) -> str:
+    """Initial decoder prompt made of canonical names only (never aliases)."""
+    names = [t.get("canonical") for t in glossary.get("terms", [])
+             if t.get("kind") == "name" and t.get("canonical")]
+    out = ""
+    for name in names:
+        if len(out) + len(name) + 2 > max_chars:
+            break
+        out += (", " if out else "") + name
+    return out
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    """Whole-word (unicode aware) phrase match, case-insensitive."""
+    if not phrase:
+        return False
+    return re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text, re.IGNORECASE) is not None
+
+
+def glossary_warnings(text: str, glossary: dict) -> list[str]:
+    """Advisory only - the transcript is NEVER rewritten by the glossary."""
+    out: list[str] = []
+    for term in glossary.get("terms", []):
+        for alias in term.get("aliases", []) or []:
+            if _contains_phrase(text, alias):
+                out.append(f"alias '{alias}' -> canonical '{term.get('canonical')}'")
+        for bad in term.get("forbidden", []) or []:
+            if _contains_phrase(text, bad):
+                out.append(f"forbidden '{bad}' -> '{term.get('canonical')}'")
+    for hazard in glossary.get("hazards", []) or []:
+        phrase = hazard.get("text") if isinstance(hazard, dict) else str(hazard)
+        if _contains_phrase(text, phrase):
+            reason = hazard.get("reason", "") if isinstance(hazard, dict) else ""
+            out.append(f"hazard '{phrase}'{(' - ' + reason) if reason else ''}")
+    return out
 
 
 def make_result(segments: list[dict], language: str, word_segments: list[dict] | None,
@@ -575,6 +626,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--beam-size", type=int, default=5, help="decoding beam size (default: 5)")
     p.add_argument("--prompt", default=None,
                    help="initial prompt with domain terms, e.g. 'stickman, Babylon.js'")
+    p.add_argument("--glossary", default=None,
+                   help="glossary JSON (canonical terms/aliases/hazards); fills --prompt when empty and prints warnings")
     p.add_argument("--vad", dest="vad", action="store_true", default=True,
                    help="use Silero VAD (default: on)")
     p.add_argument("--no-vad", dest="vad", action="store_false", help="disable VAD")
@@ -592,6 +645,17 @@ def main(argv: list[str] | None = None) -> int:
     if not os.path.exists(args.input):
         eprint(f"error: input file not found: {args.input}")
         return 1
+
+    glossary: dict = {}
+    if args.glossary:
+        try:
+            glossary = load_glossary(args.glossary)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            eprint(f"error: glossary not readable: {exc}")
+            return 1
+        if not args.prompt:
+            args.prompt = glossary_prompt(glossary) or None
+
     try:
         result = transcribe_audio(
             args.input, language=args.language, model_size=args.model,
@@ -610,6 +674,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dump(result, fh, ensure_ascii=False, indent=2)
     eprint(f"done in {result['elapsed_s']}s -> {args.output}")
     eprint(f"text: {result['text'][:120]}...")
+    for warning in glossary_warnings(result["text"], glossary):
+        eprint(f"[glossary] {warning}")
     return 0
 
 

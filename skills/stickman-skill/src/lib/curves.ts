@@ -70,6 +70,11 @@ export const Ease = {
   // Piecewise C1: quadratic ramp for the first 30%, then cubic deceleration.
   camera: (t) => (t < 0.3 ? 4.3478 * t * t : 1 - 1.7746 * Math.pow(1 - t, 3)),
 
+  // C2 smooth camera ease (smootherstep): zero velocity AND acceleration at
+  // both ends. Use for push-ins/zooms where `camera` still feels abrupt.
+  cameraSmooth: (t) => t * t * t * (t * (t * 6 - 15) + 10),
+  smooth: (t) => t * t * t * (t * (t * 6 - 15) + 10),
+
   // Whip pan: barely moving, extremely fast through the middle, soft landing.
   whip: (t) => (t < 0.5 ? 16 * pow(t, 5) : 1 - pow(2 - 2 * t, 5) / 2),
 
