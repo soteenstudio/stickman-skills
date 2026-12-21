@@ -36,23 +36,22 @@ Supporting documents (read as needed, not all at once):
 | File | Content | When to Read |
 |---|---|---|
 | `manual/api.md` | Full scene API (world, camera, character, props, 2D) | **Required** before writing first scene |
-| `art-direction/style.md` | Visual rules, camera, captions, transitions (from references) | **Required** before conceptualizing scenes |
+| `art-direction/style.md` | Visual rules, camera, captions, transitions + **Hardcoded Art Style** | **Required** before conceptualizing scenes |
 | `art-direction/writing.md` | Script rules: hooks, flow, language style | When writing script |
 | `manual/workflow.md` | Each step, revisions, troubleshooting | When problems / revisions arise |
 | `manual/quality-gates.md` | Schemas + commands for script/framing/continuity/style gates | **Required** before generating or revising a video |
 | `manual/architecture.md` | Engine architecture, renderer, file formats | When modifying / extending engine |
 | `reference-notes/` | User's video reference analysis notes | When determining style |
-| `assets/visuals/` | PNG reference sheets: stickman poses, 16 expressions, chibi wardrobe grid | **Open all three** before designing any character, pose or expression |
+| `art-direction/visual-lock.json` | Machine-checked character vocabulary (head, body, hair, face, line weights, skin) | Read before designing any character |
 
-**Visual reference sheets (mandatory start of every animation):** open
-`assets/visuals/Minimal Stickman Pose Sheet.png`,
-`assets/visuals/Minimalist 16-Face Expression Grid.png` and
-`assets/visuals/Chibi Wardrobe Outfit Grid.png` with the file reader before
-writing the first character (or run `sa.ts visuals` to list them). Use them as a vocabulary (silhouette, pose,
-expression, wardrobe), not as assets to ship: never copy the images into the
-video and never trace them exactly - translate them into code
-(`W.character` styles, `POSES`, `expr`, `props`). The vocabulary is
-machine-checked by `art-direction/visual-lock.json` + `sceneaudit` (`style.*`).
+**Hardcoded art style (mandatory start of every animation):** read
+`art-direction/style.md` § *Hardcoded Art Style* and `art-direction/visual-lock.json`
+before writing the first character. The style lives in those files and in the
+defaults of `src/figure/figure.ts` - not in an image folder: flat warm vector
+palette, warm-ink outlines, and a chunky modern stickman with outfit, skin tone
+and solid hair. The vocabulary is machine-checked (`sa.ts sceneaudit`,
+`W.auditStyle()`): a thin "lidi" limb, a pure-white head or a forbidden hairstyle
+is a `style.*` error.
 
 ---
 
@@ -236,7 +235,7 @@ Follow this sequence. Create a task list so progress is visible.
    **Before TTS:** run `sa.ts scriptqc <project> --strict` and fix every error (glossary terms, TTS `say`, subtitle sync). Never render narration from an unproofread script.
 4. **Concept & scene division** - write in `NOTES.md`: hook, flow, used environment, characters, key visual moment per sentence. Fill `storyboard.json`: one entry per scene with `startWord` (word index) or `startAt` (phrase). Follow `art-direction/style.md` (scenes ±2-6 s, change location = transition, same location = camera angle change).
    Curate, do not template: each scene needs `location`, ≥ 2 specific `beats` (action + reaction, no duplicate action across scenes), and optional `camera.shots`. Declare `continuity` (locked palettes, wardrobe triggers, prop specs) and `styleGuide` (palette, saturation cap, value hierarchy, rim light, contact shadow, character language). Run `sa.ts storyqc <project>`; the schema is in `manual/quality-gates.md`.
-5. **Prepare characters, objects, environment** - open `assets/visuals/` first (pose sheet, expression grid, wardrobe grid), then design each character with a unique NAME, a unique subtitle color and a distinct silhouette (hair/outfit/accessory). Use prefab (`S.props`) or create new objects with primitives. Environment used in multiple scenes → place in `scenes/lib/*.ts` and import from scene (example: `templates/project/scenes/lib/livingroom.ts`).
+5. **Prepare characters, objects, environment** - read the hardcoded style (`art-direction/style.md` § *Hardcoded Art Style* + `visual-lock.json`) first, then design each character with a unique NAME, a unique subtitle color and a distinct silhouette (hair/outfit/accessory) using chunky limbs, skin tone and a colored outfit. Use prefab (`S.props`) or create new objects with primitives. Environment used in multiple scenes → place in `scenes/lib/*.ts` and import from scene (example: `templates/project/scenes/lib/livingroom.ts`).
 6. **Animation code per scene** — `scenes/sXX.ts` (see `manual/api.md` + `templates/project/scenes/`). **Build environment first, then camera movement.**
 
    **Rules for correct layer ordering** (engine orders images from GEOMETRY — arrange objects as in real life):

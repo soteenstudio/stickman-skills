@@ -169,12 +169,12 @@ export function createWorld(opts: any = {}) {
     objects: [],
     byId: {},
     env: {
-      sky: opts.sky || { top: '#8fc8ff', bottom: '#e9f4ff' },
+      sky: opts.sky || { top: '#e8a25c', bottom: '#f6d7a0' },
       sun: v3.norm(opts.sunDir || [-0.45, 0.8, 0.4]),
       ambient: opts.ambient ?? 0.55,
       lightColor: opts.lightColor || '#ffffff',
       fog: opts.fog || null, // { color, near, far }
-      outline: opts.outline ?? '#1b1b22',
+      outline: opts.outline ?? '#2a1c12',
       outlineW: opts.outlineW ?? 2.2, // px at 1 m @ 1080p
       shadow: opts.shadow ?? 0.22, // shadow opacity
       toon: opts.toon ?? true,
@@ -829,14 +829,20 @@ export function characterStyleIssues(ch, lock: any = {}) {
   if (!inside(c.body, style.body ?? 'shirt')) {
     add('error', 'style.body', `body "${style.body}" di luar vocabulary (${c.body.join(', ')})`);
   }
-  if ((c.hairForbidden ?? []).includes(style.hair)) {
-    add('error', 'style.hair', `hair "${style.hair}" dilarang oleh visual lock`);
+  const hair = style.hair ?? 'short';
+  if (c.hair && !c.hair.includes(hair)) {
+    add('error', 'style.hair', `hair "${hair}" di luar vocabulary (${c.hair.join(', ')})`);
+  } else if ((c.hairForbidden ?? []).includes(hair)) {
+    add('error', 'style.hair', `hair "${hair}" dilarang oleh visual lock`);
+  }
+  if (c.skinForbidden && style.skin && c.skinForbidden.includes(String(style.skin).toLowerCase())) {
+    add('error', 'style.skin', `skin "${style.skin}" dilarang - pakai warna kulit, bukan putih`);
   }
   if (c.lineW && (style.lineW < c.lineW[0] || style.lineW > c.lineW[1])) {
-    add('warn', 'style.lineW', `lineW ${style.lineW} di luar ${c.lineW[0]}-${c.lineW[1]}`);
+    add('error', 'style.lineW', `lineW ${style.lineW} di luar ${c.lineW[0]}-${c.lineW[1]} (terlalu kurus = lidi)`);
   }
   if (c.outlineW && (style.outlineW < c.outlineW[0] || style.outlineW > c.outlineW[1])) {
-    add('warn', 'style.outlineW', `outlineW ${style.outlineW} di luar ${c.outlineW[0]}-${c.outlineW[1]}`);
+    add('error', 'style.outlineW', `outlineW ${style.outlineW} di luar ${c.outlineW[0]}-${c.outlineW[1]}`);
   }
 
   for (const face of ch.faces ?? []) {

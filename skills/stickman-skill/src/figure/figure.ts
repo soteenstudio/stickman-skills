@@ -20,19 +20,20 @@ export const DEFAULT_STYLE = {
   foreArm: 0.15,
   thigh: 0.19,
   shin: 0.18,
-  line: '#141414', // limb / outline color
-  lineW: 0.022, // limb stroke width (relative)
-  outlineW: 0.012, // head/body outline - thinner than limbs so it reads light
-  skin: '#ffffff', // head fill
+  line: '#2a1c12', // warm ink - never pure black
+  lineW: 0.05, // CHUNKY limb stroke (modern stickman, not a lidi)
+  outlineW: 0.02, // head/body outline - same ink family as limbs
+  skin: '#f2c49a', // warm skin tone (head + hands)
   body: 'shirt', // 'shirt' (colored torso) | 'stick' (classic line)
   shirt: '#2fa39a',
+  pants: '#2e3440', // thigh overlay so the legs read as an outfit
   shirtShade: true,
   rim: null, // rim-light color (e.g. '#9fc4ff') - optional style unification
   belt: null, // e.g. '#1a1a1a'
   buckle: null, // e.g. '#f2c230'
   hands: 'ball', // 'ball' | 'none'
-  handColor: '#141414',
-  feet: '#141414',
+  handColor: '#f2c49a', // skin, outlined with the ink
+  feet: '#3a2a20', // shoes, not bare black ovals
   hat: null, // null | 'cap' | 'beanie' | 'helmet' | 'tophat' | 'headband' | 'bandana'
   hatColor: '#2848a8',
   hatAccent: '#f2c230',
@@ -351,12 +352,25 @@ export function drawStickman(ctx, x, y, size, st: any = {}) {
   const legR = strokeChain(ctx, legGap, 0, pose.legR[0], pose.legR[1], S.thigh, S.shin);
   const legL = strokeChain(ctx, -legGap, 0, pose.legL[0], pose.legL[1], S.thigh, S.shin);
 
+  // Outfit: color the thigh on top of the ink stroke, leaving the dark
+  // outline visible around it (reads as pants/shorts, not bare stick legs).
+  if (S.pants) {
+    ctx.strokeStyle = S.pants;
+    ctx.lineWidth = S.lineW * 0.68;
+    for (const [leg, sign] of [[legR, 1], [legL, -1]] as Array<[any, number]>) {
+      ctx.beginPath();
+      ctx.moveTo(sign * legGap, 0);
+      ctx.lineTo(leg.elbow[0], leg.elbow[1]);
+      ctx.stroke();
+    }
+  }
+
   // feet
   ctx.fillStyle = S.feet;
   for (const [leg, sign] of [[legR, 1], [legL, -1]] as Array<[any, number]>) {
     const fx = leg.end[0] + (turn !== 0 ? Math.sign(turn) * 0.02 : sign * 0.012);
     ctx.beginPath();
-    ctx.ellipse(fx, leg.end[1] - 0.005, 0.04, 0.022, 0, 0, Math.PI * 2);
+    ctx.ellipse(fx, leg.end[1] - 0.005, 0.052, 0.03, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -414,10 +428,14 @@ export function drawStickman(ctx, x, y, size, st: any = {}) {
       angles[0], angles[1], l1, l2, S.line, S.lineW);
 
     if (S.hands === 'ball') {
+      const hr = Math.max(0.026, S.lineW * 0.9);
       lowerCtx.fillStyle = S.handColor;
+      lowerCtx.strokeStyle = S.line;
+      lowerCtx.lineWidth = S.outlineW * 0.8;
       lowerCtx.beginPath();
-      lowerCtx.arc(joints.end[0], joints.end[1], 0.026, 0, Math.PI * 2);
+      lowerCtx.arc(joints.end[0], joints.end[1], hr, 0, Math.PI * 2);
       lowerCtx.fill();
+      lowerCtx.stroke();
     }
     return joints;
   };

@@ -183,15 +183,16 @@ FOV, aspect and margins. It is always safer than a hand-written `dist`.
 
 ## 3b. Visual lock (`art-direction/visual-lock.json`)
 
-The three reference sheets are the vocabulary, and the lock makes it
-machine-checkable. `sceneaudit` builds every scene and runs
-`W.auditStyle(lock)` on every character:
+The hardcoded style in `art-direction/style.md` (§ *Hardcoded Art Style*) is the
+vocabulary, and the lock makes it machine-checkable. `sceneaudit` builds every
+scene and runs `W.auditStyle(lock)` on every character:
 
 | Code | Meaning |
 |---|---|
-| `style.headShape` / `style.body` / `style.hair` | construction outside the sheets |
+| `style.headShape` / `style.body` / `style.hair` | construction outside the vocabulary |
+| `style.skin` | forbidden skin fill (pure white) |
 | `style.eyes` / `style.mouth` / `style.brows` | scheduled expression outside the 16-face vocabulary |
-| `style.lineW` / `style.outlineW` | line weight outside the ink range |
+| `style.lineW` / `style.outlineW` | line weight outside the ink range (too thin = lidi) |
 
 `eyes:'star'`, for example, is rejected because it is not in the expression
 grid. A project that genuinely needs a new mark must extend the lock file
@@ -218,8 +219,9 @@ deliberately (and then it applies to every scene).
 ## 5. Test notes
 
 ```bash
-# character reference sheets to open before designing anything
-node pipeline/sa.ts visuals
+# hardcoded character style + vocabulary (no image folder needed)
+# art-direction/style.md  § Hardcoded Art Style
+# art-direction/visual-lock.json
 
 # pure validators + engine math (Chromium for camera/spatial)
 node pipeline/sa.ts qatest

@@ -10,9 +10,9 @@
 
   "continuity": {
     "characters": {
-      "anak": { "name": "Bima", "captionColor": "#ffb347", "palette": { "shirt": "#ef8f3c", "hair": "#2b1a10", "skin": "#ffffff" }, "locked": true },
-      "teman": { "name": "Sari", "captionColor": "#6bd0ff", "palette": { "shirt": "#2fa39a", "hair": "#1c2430", "skin": "#ffffff" }, "locked": true },
-      "dewasa": { "name": "Rahmat", "captionColor": "#c9a6ff", "palette": { "shirt": "#3b4a8c", "hair": "#e8e6df", "skin": "#ffffff" }, "locked": true }
+      "anak": { "name": "Bima", "captionColor": "#ffb347", "palette": { "shirt": "#ef8f3c", "hair": "#2b1a10", "skin": "#f2c49a" }, "locked": true },
+      "teman": { "name": "Sari", "captionColor": "#6bd0ff", "palette": { "shirt": "#2fa39a", "hair": "#1c2430", "skin": "#e8b78c" }, "locked": true },
+      "dewasa": { "name": "Rahmat", "captionColor": "#c9a6ff", "palette": { "shirt": "#3b4a8c", "hair": "#e8e6df", "skin": "#d9a878" }, "locked": true }
     },
     "wardrobe": [
       { "character": "anak", "at": 82.5, "from": "#ef8f3c", "to": "#2f6fd0",
@@ -26,14 +26,14 @@
 
   "styleGuide": {
     "visualLock": "art-direction/visual-lock.json",
-    "palette": ["#0e1638", "#22305c", "#ffd23f", "#ef8f3c"],
+    "palette": ["#e8a25c", "#f2d9a8", "#b94a32", "#8a9a3b", "#2a1c12"],
     "saturationCap": 1.08,
     "valueHierarchy": { "background": 0.25, "midground": 0.5, "character": 0.85, "fx": 0.65 },
-    "rimLight": "#9fc4ff",
+    "rimLight": "#ffd98a",
     "contactShadow": true,
-    "texture": "paper grain halus + toon shading 3 pilar",
+    "texture": "flat vector + paper grain halus, tanpa gradient di objek",
     "characterLanguage": {
-      "stickman": "anggota tipis tinta, kepala bean, rambut massa padat",
+      "stickman": "chunky modern: anggota tebal 0.05, kepala bean berkulit hangat, outfit warna + pants, rambut massa padat",
       "portrait": "kepala besar 1/3 tinggi, alis tebal, mata oval",
       "transition": "kepala tumbuh dulu, badan menyusul; jangan campur garis tebal dan shading realis dalam satu karakter"
     },

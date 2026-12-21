@@ -30,7 +30,7 @@
  *   node pipeline/sa.ts qc <project> [--video file.mp4]
  *   node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title] [--budget 270]
  *   node pipeline/sa.ts preview <project>                  interactive preview server in the browser
-  node pipeline/sa.ts visuals                           list the character reference sheets to open first
+  node pipeline/sa.ts visuals                           (legacy) list optional reference sheets
  *
  * Prerequisites: Node.js ≥ 22.18 (native TypeScript), FFmpeg, and the skill dependencies (`pnpm install`).
  */
@@ -72,7 +72,7 @@ const HELP = `Stickman Skill (SoTeen Studio) - one entry point for every command
   node pipeline/sa.ts qc <project> [--video file.mp4]
   node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title]   full pipeline
   node pipeline/sa.ts preview <project>                  interactive preview server in the browser
-  node pipeline/sa.ts visuals                           list the character reference sheets to open first
+  node pipeline/sa.ts visuals                           (legacy) list optional reference sheets
 
 Every command runs on Node.js (native TypeScript) - no Python is involved
 (except the Blender render script, which runs inside Blender).
@@ -116,9 +116,9 @@ function visuals(): number {
   const dir = path.join(SKILL_ROOT, 'assets', 'visuals');
   if (!fs.existsSync(dir)) { eprint(`visuals folder not found: ${dir}`); return 1; }
   const files = fs.readdirSync(dir).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).sort();
-  console.log('Buka file ini dengan Read tool SEBELUM mendesain karakter/pose/ekspresi:');
+  console.log('Gambar referensi lama (OPSIONAL - bukan sumber gaya):');
   for (const f of files) console.log(`  ${path.join(dir, f)}`);
-  console.log('Acuan: pose sheet (silhouette), expression grid (wajah), wardrobe grid (identitas).');
+  console.log('Acuan resmi: art-direction/style.md § Hardcoded Art Style + art-direction/visual-lock.json.');
   return 0;
 }
 

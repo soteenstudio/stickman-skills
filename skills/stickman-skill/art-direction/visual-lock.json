@@ -1,26 +1,27 @@
 {
-  "version": 1,
-  "source": [
-    "assets/visuals/Minimal Stickman Pose Sheet.png",
-    "assets/visuals/Minimalist 16-Face Expression Grid.png",
-    "assets/visuals/Chibi Wardrobe Outfit Grid.png"
-  ],
+  "version": 2,
+  "source": ["art-direction/style.md#hardcoded-art-style"],
   "character": {
     "headShape": ["bean", "round"],
-    "body": ["shirt", "stick"],
+    "body": ["shirt"],
+    "hair": ["short", "side", "pompadour", "curly", "spiky", "messy", "bob", "long", "bun", "buzz", "bald"],
     "hairForbidden": ["strands"],
     "eyes": ["normal", "closed", "happy", "wide", "half", "dead", "angry"],
     "mouth": ["flat", "smile", "grin", "open", "o", "frown", "smirk", "wavy", "scream", "none"],
     "brows": ["angry", "sad", "worried", "raised", "flat"],
-    "lineW": [0.016, 0.03],
-    "outlineW": [0.008, 0.02]
+    "lineW": [0.045, 0.07],
+    "outlineW": [0.016, 0.028],
+    "skinForbidden": ["#ffffff", "#fff", "white"]
   },
   "environment": {
     "saturationCap": 1.15,
+    "outline": "#2a1c12",
     "forbidden": [
       "photoreal",
       "solid cone as crystal",
-      "flat full-saturation rainbow"
+      "flat full-saturation rainbow",
+      "pure black outline",
+      "gradient fill on objects"
     ]
   }
 }

@@ -24,7 +24,7 @@ Project location `stickman_projects`: in working directory (Claude Code: user pr
 3. `sa.ts scriptqc <project> --strict` → fix the script/glossary before TTS/subtitles
 4. `sa.ts show <project>` → determine scene cuts → write `storyboard.json` + `NOTES.md` (setiap karakter: nama unik + captionColor unik)
 5. `sa.ts storyqc <project>` → fix continuity / style guide / transitions
-6. Open `assets/visuals/` (pose, expression, wardrobe) then write `scenes/*.ts` (start from `templates/project/scenes/`), `sa.ts build`
+6. Read the hardcoded style (`art-direction/style.md` § *Hardcoded Art Style* + `visual-lock.json`) then write `scenes/*.ts` (start from `templates/project/scenes/`), `sa.ts build`
 7. `sa.ts stills <project> t1,t2,... --res 720p` → view → fix (repeat until good)
 8. `sa.ts sceneaudit <project>` → fix every `frame.clip.*` and `spatial.floating`
 9. `sa.ts make <project> --name <title>` → read `render/qc/sheet_*.jpg` → fix problematic scene → `make` again

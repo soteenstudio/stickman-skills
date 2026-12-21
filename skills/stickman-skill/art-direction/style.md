@@ -19,7 +19,7 @@
 ## Additional Observations from 5 Reference Videos (Rick's Clips)
 
 - Format: vertical 9:16, 720×1280, 30 fps, duration 57-67 s.
-- **Characters**: round white head ~⅓ body height with thick black outline, minimal face (eye dot/oval, thick expressive brows, mouth line), thin black limb segments, small ball hands, "capsule"-shaped colored "shirt". Identity via attributes: hat (police, beanie, helmet), glasses, hair, beard, shirt color.
+- **Characters**: round skin-toned head ~⅓ body height with thick ink outline, minimal face (eye dot/oval, thick expressive brows, mouth line), **chunky ink limbs (not thin sticks)**, round skin-colored hands, "capsule"-shaped colored "shirt". Identity via attributes: hat (police, beanie, helmet), glasses, hair, beard, shirt color.
 - **Strong expression** per story moment (slight smile/semiserious, wide-eyed surprise, ^^ laugh, panic).
 - **Environment** richly detailed & bright (living room, box kitchen, exterior house, fort, grass field), warm lighting; night scenes have blue nuance with warm light source (lamp, candle).
 - **Shots**: many low-angle & close-up face, close-up key objects (sofa feet, ticket, dragon ball), wide establishing for new location, top-down for room/bed.
@@ -110,20 +110,34 @@ Generic output = default shape + default color + default camera with no reason. 
 - **Character design language** (`styleGuide.characterLanguage`): define the stickman spec (limb width, head shape, hair mass, face marks) and the portrait spec (head ratio, brows, eyes) and the transition between them. A character may not switch proportion mid-scene without a story beat.
 - **Follow-through & overlapping action**: every limb move overshoots 8-12% and settles (`outCubic`/`outBack`); hair, head tilt and the held prop lag 1-3 frames behind the body. Action without follow-through reads as a puppet.
 
-## Visual Reference Sheets (`assets/visuals/`)
+## Hardcoded Art Style (Authoritative - no PNG folder needed)
 
-Open all three with the file reader before designing characters, poses or expressions (or run `sa.ts visuals` to list the exact paths):
+The style is defined HERE and in `art-direction/visual-lock.json`; it is never decided by an image folder. Reference: flat 2D vector cartoon, warm sunset palette, thick warm-ink outline.
 
-- `Minimal Stickman Pose Sheet.png` - base silhouette, weight, limb arcs, grounded poses.
-- `Minimalist 16-Face Expression Grid.png` - expression vocabulary (brows, eyes, mouth only; no nose).
-- `Chibi Wardrobe Outfit Grid.png` - wardrobe variety and silhouette; identity through outfit.
+### Ink & shading
 
-Translate, do not trace: thick soft ink outline, bean head, minimal face marks, rounded hands/feet, oversized head for portrait characters or thin stick limbs for stickman characters. Never ship the PNGs in a video.
+- One ink color `#2a1c12` (warm dark brown, never pure black), round caps and joins.
+- Line hierarchy: limbs `lineW` 0.05-0.065 of character height; head/torso `outlineW` 0.02; props 1-2 px thinner than the character outline.
+- Flat fills only: one base color + at most one darker flat shade per object. No gradients on objects (sky may gradient), no photoreal texture, no soft realistic shadows.
+- Shadows are flat darker shapes (25-35% opacity) with a contact shadow under every standing object.
+- Finish: subtle paper grain (3-6%), a few dust motes, vignette 0.2-0.3. Glow only from motivated light sources.
 
-The vocabulary is machine-checked: `art-direction/visual-lock.json` lists the allowed
-head shapes, body construction, hair, eye/mouth/brow values and line weights.
-`sceneaudit` runs `W.auditStyle()` and reports `style.*` errors, so a style from
-outside the sheets cannot silently pass.
+### Palette (warm flat vector)
+
+`#e8a25c` sunset sky · `#f2d9a8` cream wall · `#b94a32` terracotta roof/door · `#8a9a3b` olive grass · `#d9b98c` sand path · `#c9a06a` wood · `#ffd98a` warm window light · `#2a1c12` ink.
+
+One accent per scene. A character may wear one saturated outfit color outside the environment palette so it reads against the background.
+
+### Character (modern chunky stickman - MANDATORY)
+
+- **Proportions:** bean head radius 0.19 of height, torso capsule, limbs THICK (`lineW` >= 0.045 - a lidi is a bug), round hands larger than the limb, rounded shoes.
+- **Skin:** warm skin tone on head, hands and visible skin (`skin`, `handColor`); a pure white head is forbidden. Minimal face marks (brows, eyes, mouth), no nose.
+- **Outfit:** colored `shirt` torso + `pants` thigh overlay, optional `belt`, `badge`, `backpack`, hat. Wardrobe color is identity, not decoration.
+- **Hair:** solid mass hugging the skull with fringe and sideburns (`short|side|pompadour|curly|spiky|messy|bob|long|bun|buzz|bald`); `strands` is forbidden. A hat may cover the hair.
+- **Silhouette** must differ even in pure black: hair mass, outfit, accessory, height or posture.
+- **Expression vocabulary** (16-face grid equivalent): `eyes` normal/closed/happy/wide/half/dead/angry, `mouth` flat/smile/grin/open/o/frown/smirk/wavy/scream/none, `brows` angry/sad/worried/raised/flat.
+
+The vocabulary is machine-checked: `art-direction/visual-lock.json` lists the allowed head shapes, body construction, hair, eye/mouth/brow values, skin tones and line weights. `sceneaudit` runs `W.auditStyle()` and reports `style.*` errors, so a thin or off-style character cannot silently pass.
 
 ## Character Identity (MANDATORY)
 
