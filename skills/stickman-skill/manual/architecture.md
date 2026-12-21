@@ -21,7 +21,7 @@ script + audio ─(align.ts)──────► words.json               ▼
 | `lib/tracks.ts` | Track keyframes, tween, pop, envelope, shake |
 | `figure/figure.ts` | Stickman Canvas renderer (pose, expressions, attributes) — used by 2D, Lite3D, Babylon.js |
 | `figure/motion.ts` | Time-based pose/expression/speech/position/facing schedule |
-| `space/scene.ts` | Neutral-backend scene graph + mesh generator + spatial audit (`W.anchor`, `W.aabb`, `W.audit`) |
+| `space/scene.ts` | Neutral-backend scene graph + mesh generator + spatial audit (`W.anchor`, `W.aabb`, `W.audit`) + style lock audit (`W.auditStyle`) |
 | `space/canvas3d.ts` | 3D software renderer (Canvas 2D): perspective projection, near-clip, multi-layer painter's sort, 3-pillar toon shading, outline, 3D character billboard, glow, particles |
 | `space/blender_dump.ts` | Export World → Blender data: mesh/color/uv/hints, canvas texture (PNG), per-frame matrices (only changed parts), camera, character board & sprites (PNG, dedup) |
 | `space/webgl3d.ts` | Babylon.js backend (WebGL): toon material + gradient map, edge line outline, shadow map, character = CanvasTexture plane (writing depth), shell/decal draw order |

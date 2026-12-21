@@ -799,7 +799,58 @@ export function createWorld(opts: any = {}) {
     return { ok: !issues.some((q) => q.severity === 'error'), issues };
   };
 
+  /** Style lock over every character in this world (see characterStyleIssues). */
+  W.auditStyle = (lock: any = {}) => {
+    const issues: any[] = [];
+    for (const o of W.objects) {
+      if (o.type === 'character' && o.ch) issues.push(...characterStyleIssues(o.ch, lock));
+    }
+    return { ok: !issues.some((q) => q.severity === 'error'), issues };
+  };
+
   return W;
+}
+
+/**
+ * Style-lock check for one character controller - shared by 3D (`W.auditStyle`)
+ * and 2D (`stage.layers[].items`). `lock` is art-direction/visual-lock.json.
+ */
+export function characterStyleIssues(ch, lock: any = {}) {
+  const issues: any[] = [];
+  const c = lock.character ?? {};
+  const inside = (list, value) => !list || list.includes(value);
+  const style = ch.style ?? {};
+  const id = ch.id;
+  const add = (severity, code, message) => issues.push({ severity, code, text: id, message });
+
+  if (!inside(c.headShape, style.headShape ?? 'bean')) {
+    add('error', 'style.headShape', `headShape "${style.headShape}" di luar vocabulary (${c.headShape.join(', ')})`);
+  }
+  if (!inside(c.body, style.body ?? 'shirt')) {
+    add('error', 'style.body', `body "${style.body}" di luar vocabulary (${c.body.join(', ')})`);
+  }
+  if ((c.hairForbidden ?? []).includes(style.hair)) {
+    add('error', 'style.hair', `hair "${style.hair}" dilarang oleh visual lock`);
+  }
+  if (c.lineW && (style.lineW < c.lineW[0] || style.lineW > c.lineW[1])) {
+    add('warn', 'style.lineW', `lineW ${style.lineW} di luar ${c.lineW[0]}-${c.lineW[1]}`);
+  }
+  if (c.outlineW && (style.outlineW < c.outlineW[0] || style.outlineW > c.outlineW[1])) {
+    add('warn', 'style.outlineW', `outlineW ${style.outlineW} di luar ${c.outlineW[0]}-${c.outlineW[1]}`);
+  }
+
+  for (const face of ch.faces ?? []) {
+    if (face.eyes && !inside(c.eyes, face.eyes)) {
+      add('error', 'style.eyes', `eyes "${face.eyes}" tidak ada di expression grid`);
+    }
+    if (face.mouth && !inside(c.mouth, face.mouth)) {
+      add('error', 'style.mouth', `mouth "${face.mouth}" di luar vocabulary`);
+    }
+    if (face.brows && !inside(c.brows, face.brows)) {
+      add('warn', 'style.brows', `brows "${face.brows}" di luar vocabulary`);
+    }
+  }
+  return issues;
 }
 
 // ---------------------------------------------------------------------------

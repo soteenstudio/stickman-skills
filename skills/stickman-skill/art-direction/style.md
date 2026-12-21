@@ -120,6 +120,11 @@ Open all three with the file reader before designing characters, poses or expres
 
 Translate, do not trace: thick soft ink outline, bean head, minimal face marks, rounded hands/feet, oversized head for portrait characters or thin stick limbs for stickman characters. Never ship the PNGs in a video.
 
+The vocabulary is machine-checked: `art-direction/visual-lock.json` lists the allowed
+head shapes, body construction, hair, eye/mouth/brow values and line weights.
+`sceneaudit` runs `W.auditStyle()` and reports `style.*` errors, so a style from
+outside the sheets cannot silently pass.
+
 ## Character Identity (MANDATORY)
 
 - Every character has a **NAME** (proper noun, e.g. "Bima"), used in the script and at first appearance. **"Stickman" is the medium, never the character's name.**

@@ -9,8 +9,9 @@
  * start from templates/project/storyboard.example.json.
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
-import { eprint, isMain, loadJson, saveJson } from './shared.ts';
+import { eprint, isMain, loadJson, saveJson, SKILL_ROOT } from './shared.ts';
 import { printIssues, summarize, type Audit, type Issue } from './audit.ts';
 
 const TRANSITIONS = ['cut', 'crossfade', 'dissolve', 'whip', 'zoom', 'slide', 'flash', 'iris', 'dip'];
@@ -210,6 +211,15 @@ export function auditStoryboard(sb: any): Issue[] {
     if (!sg.texture) add('warn', 'style.texture', '', 'texture/material treatment belum ditentukan');
     if (!sg.characterLanguage?.stickman || !sg.characterLanguage?.portrait) {
       add('warn', 'style.characterLanguage', '', 'characterLanguage harus menjelaskan stickman & karakter besar beserta transisinya');
+    }
+
+    const lock = sg.visualLock;
+    if (!lock) {
+      add('warn', 'style.visualLock', '', 'styleGuide.visualLock belum menunjuk ke art-direction/visual-lock.json - vocabulary karakter tidak terkunci');
+    } else if (typeof lock !== 'string') {
+      add('warn', 'style.visualLock', String(lock), 'visualLock harus path string');
+    } else if (!fs.existsSync(path.isAbsolute(lock) ? lock : path.join(SKILL_ROOT, lock))) {
+      add('warn', 'style.visualLock', lock, 'file visual lock tidak ditemukan');
     }
 
     const framing = sg.framing;

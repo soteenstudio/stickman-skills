@@ -100,6 +100,23 @@ export function runEngineQa(): any {
     expect(red > 0, 'tidak ada piksel merah - warna speaker tidak terpakai');
   });
 
+  test('style: expression outside the sheet vocabulary is rejected', () => {
+    const world = createWorld({});
+    const hero = world.character({ id: 'hero', pos: [0, 0, 0] });
+    hero.face([{ t: 1, eyes: 'star' }]);
+    const lock = { character: { eyes: ['normal', 'happy'], headShape: ['bean'], body: ['shirt'], hairForbidden: ['strands'] } };
+    const audit = world.auditStyle(lock);
+    expect(!audit.ok && audit.issues.some((i) => i.code === 'style.eyes'), JSON.stringify(audit.issues));
+  });
+  test('style: reference-conforming character passes', () => {
+    const world = createWorld({});
+    const hero = world.character({ id: 'hero', pos: [0, 0, 0], style: { hair: 'short', headShape: 'bean', body: 'shirt' } });
+    hero.face([{ t: 1, eyes: 'happy', mouth: 'grin' }]);
+    const lock = { character: { eyes: ['normal', 'happy'], mouth: ['flat', 'grin'], headShape: ['bean'], body: ['shirt'], hairForbidden: ['strands'] } };
+    const audit = world.auditStyle(lock);
+    expect(audit.ok, JSON.stringify(audit.issues));
+  });
+
   test('spatial: grounded object passes', () => {
     const world = createWorld({});
     world.plane({ size: [10, 10] });

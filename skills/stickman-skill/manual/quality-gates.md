@@ -105,6 +105,7 @@ Full example: `templates/project/storyboard.example.json`.
     ]
   },
   "styleGuide": {
+    "visualLock": "art-direction/visual-lock.json",
     "palette": ["#0e1638", "#22305c", "#ffd23f"],
     "saturationCap": 1.08,
     "valueHierarchy": { "background": 0.25, "midground": 0.5, "character": 0.85, "fx": 0.65 },
@@ -152,6 +153,7 @@ Validation:
 | `styleGuide.valueHierarchy` | ≥ 3 distinct levels |
 | `styleGuide.contactShadow` | must be `true` |
 | `styleGuide.characterLanguage` | must define `stickman` + `portrait` |
+| `styleGuide.visualLock` | path to `art-direction/visual-lock.json` (checked to exist) |
 | `styleGuide.framing.safe` | each edge in (0, 0.3); top + bottom < 0.5 (fed to `cam.audit`) |
 | `styleGuide.framing.policy` | positive numbers (`minSegment`, `maxDistRatio`, `maxFovDelta`, ...) |
 | `scenes[].beats` | ≥ 2 beats, each with `action` and `atWord`/`startAt`/`at`; no duplicate action across scenes; not all generic |
@@ -176,6 +178,24 @@ Validation:
 FOV, aspect and margins. It is always safer than a hand-written `dist`.
 `frame.clip.bottom` is ignored for intentional close-ups (projected body span
 > 2.4 frames); the head margin is never ignored.
+
+---
+
+## 3b. Visual lock (`art-direction/visual-lock.json`)
+
+The three reference sheets are the vocabulary, and the lock makes it
+machine-checkable. `sceneaudit` builds every scene and runs
+`W.auditStyle(lock)` on every character:
+
+| Code | Meaning |
+|---|---|
+| `style.headShape` / `style.body` / `style.hair` | construction outside the sheets |
+| `style.eyes` / `style.mouth` / `style.brows` | scheduled expression outside the 16-face vocabulary |
+| `style.lineW` / `style.outlineW` | line weight outside the ink range |
+
+`eyes:'star'`, for example, is rejected because it is not in the expression
+grid. A project that genuinely needs a new mark must extend the lock file
+deliberately (and then it applies to every scene).
 
 ---
 

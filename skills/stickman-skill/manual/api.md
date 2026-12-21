@@ -77,6 +77,7 @@ W.supportY(x, z, { maxY });          // tinggi permukaan padat di bawah titik (l
 W.anchor(obj, { on: meja, gap: 0.01 }); // snap alas objek ke permukaan / objek lain
 W.aabb(obj);                        // { lo, hi } bounding box world-space
 W.audit({ intersections: false });   // { ok, issues }: melayang, tertanam, tumpang tindih
+W.auditStyle(lock);                 // { ok, issues }: vocabulary karakter vs art-direction/visual-lock.json
 ```
 - Semua objek/karakter punya pijakan fisik. Jangan menaruh benda "dekat" permukaan - pakai `W.anchor`.
 - `W.audit()` mengabaikan objek ber-parent, decal, layer 0/2, sprite efek, dan objek `float:true`.

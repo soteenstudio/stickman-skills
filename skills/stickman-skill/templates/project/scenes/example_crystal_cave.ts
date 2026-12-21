@@ -41,7 +41,7 @@ export default function (S) {
 
   hero.act([{ t: 0, pose: 'idle' }, { t: 2.2, pose: 'walk', speed: 1.1, blend: 0.2 }, { t: 5.2, pose: 'surprised', blend: 0.3 }]);
   hero.move([{ t: 0, v: [-1.6, 0, -1.6] }, { t: 2.2, v: [-1.6, 0, -1.6] }, { t: 5.2, v: [0.2, 0, -2.4], ease: 'inOutSine' }]);
-  hero.face([{ t: 0, eyes: 'wide', mouth: 'o' }, { t: 5.0, eyes: 'star', mouth: 'grin', brows: 'raised' }]);
+  hero.face([{ t: 0, eyes: 'wide', mouth: 'o' }, { t: 5.0, eyes: 'happy', mouth: 'grin', brows: 'raised' }]);
   friend.act([{ t: 0, pose: 'idle' }, { t: 2.6, pose: 'walk', speed: 1.0, blend: 0.2 }, { t: 5.4, pose: 'idle', blend: 0.3 }]);
   friend.move([{ t: 0, v: [-2.5, 0, -2.1] }, { t: 2.6, v: [-2.5, 0, -2.1] }, { t: 5.4, v: [-1.1, 0, -2.8], ease: 'inOutSine' }]);
 

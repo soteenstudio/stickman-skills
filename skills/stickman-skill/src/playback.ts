@@ -6,7 +6,7 @@
 import * as M from './lib/num.js';
 import { Ease, getEase } from './lib/curves.js';
 import { track, tween, prog, envelope, pop, shake, follow } from './lib/tracks.js';
-import { createWorld } from './space/scene.js';
+import { characterStyleIssues, createWorld } from './space/scene.js';
 import { createLite3D } from './space/canvas3d.js';
 import { createBlenderExport } from './space/blender_dump.js';
 import { CAMERA_POLICY, createCamera3D } from './view/camera.js';
@@ -224,6 +224,7 @@ async function buildScene(scene, cfg, opts: any = {}) {
       id: scene.id,
       camera: cam.audit({ duration: scene.end - scene.start, ...(opts.camera || {}) }),
       spatial: world.audit({ intersections: !!opts.intersections, ...(opts.spatial || {}) }),
+      style: world.auditStyle(opts.visualLock || {}),
     });
 
     if (inst.backend === 'babylon' && backend.isReady) {
@@ -245,6 +246,21 @@ async function buildScene(scene, cfg, opts: any = {}) {
       if (hooks.update) hooks.update(t);
       stage.render(c2d, W, H, t);
       if (hooks.overlay) hooks.overlay(c2d, t, W, H);
+    };
+
+    inst.audit = (opts: any = {}) => {
+      const issues: any[] = [];
+      for (const layer of stage.layers ?? []) {
+        for (const item of layer.items ?? []) {
+          if (item.kind === 'char' && item.ch) issues.push(...characterStyleIssues(item.ch, opts.visualLock || {}));
+        }
+      }
+      return {
+        id: scene.id,
+        camera: null,
+        spatial: null,
+        style: { ok: !issues.some((q) => q.severity === 'error'), issues },
+      };
     };
   }
   return inst;

@@ -13,7 +13,7 @@
  */
 
 import path from 'node:path';
-import { eprint, isMain, launchBrowser, openPlayer, saveJson, startServer } from './shared.ts';
+import { eprint, isMain, launchBrowser, loadJson, openPlayer, saveJson, startServer, SKILL_ROOT } from './shared.ts';
 import { printIssues, summarize, type Audit, type Issue } from './audit.ts';
 
 interface Opts { _: string[]; [k: string]: any }
@@ -45,6 +45,7 @@ export async function main(argv: string[]): Promise<number> {
 
   const project = path.resolve(projectArg);
   const only = a.scenes ? String(a.scenes).split(',').map((s) => s.trim()).filter(Boolean) : null;
+  const visualLock = loadJson<any>(path.join(SKILL_ROOT, 'art-direction', 'visual-lock.json'), {}) ?? {};
 
   // timeline.json is what the player loads.
   const { main: cueMain } = await import('./cue.ts');
@@ -59,17 +60,17 @@ export async function main(argv: string[]): Promise<number> {
     try {
       const { page, logs } = await openPlayer(browser, port);
       try {
-        scenes = await page.evaluate(async ({ only, intersections }) => {
+        scenes = await page.evaluate(async ({ only, intersections, visualLock }) => {
           const state = (window as any).__state;
           const out = [];
           for (let i = 0; i < state.scenes.length; i++) {
             const id = state.scenes[i].sc.id;
             if (only && !only.includes(id)) continue;
-            const r = await (window as any).__auditScene(i, { intersections });
-            out.push({ id: r.id, camera: r.camera, spatial: r.spatial });
+            const r = await (window as any).__auditScene(i, { intersections, visualLock });
+            out.push({ id: r.id, camera: r.camera, spatial: r.spatial, style: r.style });
           }
           return out;
-        }, { only, intersections: !!a.intersections });
+        }, { only, intersections: !!a.intersections, visualLock });
       } catch (e) {
         eprint(`sceneaudit: ${e}`);
         if (logs.length) eprint(logs.slice(-8).join('\n'));
@@ -87,6 +88,9 @@ export async function main(argv: string[]): Promise<number> {
       issues.push({ severity: q.severity, code: q.code, text: `${scene.id}:${q.text}`, at: q.at, message: q.message });
     }
     for (const q of scene.spatial?.issues ?? []) {
+      issues.push({ severity: q.severity, code: q.code, text: `${scene.id}:${q.text}`, message: q.message });
+    }
+    for (const q of scene.style?.issues ?? []) {
       issues.push({ severity: q.severity, code: q.code, text: `${scene.id}:${q.text}`, message: q.message });
     }
   }

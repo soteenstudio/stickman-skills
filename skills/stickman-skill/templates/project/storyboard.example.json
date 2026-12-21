@@ -25,6 +25,7 @@
   },
 
   "styleGuide": {
+    "visualLock": "art-direction/visual-lock.json",
     "palette": ["#0e1638", "#22305c", "#ffd23f", "#ef8f3c"],
     "saturationCap": 1.08,
     "valueHierarchy": { "background": 0.25, "midground": 0.5, "character": 0.85, "fx": 0.65 },

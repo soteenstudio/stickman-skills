@@ -136,6 +136,7 @@ export async function runQa(opts: { engine?: boolean } = {}): Promise<any> {
       ],
     },
     styleGuide: {
+      visualLock: 'art-direction/visual-lock.json',
       palette: ['#0e1638', '#22305c', '#ffd23f'],
       saturationCap: 1.05,
       valueHierarchy: { background: 0.25, midground: 0.5, character: 0.85 },
@@ -183,6 +184,12 @@ export async function runQa(opts: { engine?: boolean } = {}): Promise<any> {
     bad.styleGuide.saturationCap = 1.8;
     const issues = auditStoryboard(bad);
     expect(issues.some((i) => i.code === 'style.saturation'), JSON.stringify(issues));
+  });
+  test('storyboard: missing visual lock warns', () => {
+    const bad = JSON.parse(JSON.stringify(storyboard));
+    delete bad.styleGuide.visualLock;
+    const issues = auditStoryboard(bad);
+    expect(issues.some((i) => i.code === 'style.visualLock'), JSON.stringify(issues));
   });
 
   // -- engine (browser): camera fit/audit + spatial audit --------------

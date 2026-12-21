@@ -51,7 +51,8 @@ Supporting documents (read as needed, not all at once):
 writing the first character (or run `sa.ts visuals` to list them). Use them as a vocabulary (silhouette, pose,
 expression, wardrobe), not as assets to ship: never copy the images into the
 video and never trace them exactly - translate them into code
-(`W.character` styles, `POSES`, `expr`, `props`).
+(`W.character` styles, `POSES`, `expr`, `props`). The vocabulary is
+machine-checked by `art-direction/visual-lock.json` + `sceneaudit` (`style.*`).
 
 ---
 
