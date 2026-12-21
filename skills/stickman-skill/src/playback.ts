@@ -206,6 +206,16 @@ async function buildScene(scene, cfg, opts: any = {}) {
       backend.render(world, pose, t);
       if (hooks.overlay) hooks.overlay(canvas.getContext('2d'), t, W, H);
     };
+
+    if (inst.backend === 'babylon' && backend.isReady) {
+      // Babylon compiles shaders on a later task, so the very first draw can
+      // be blank (check --test, a still at t=0). Warm up until ready.
+      const deadline = Date.now() + 5000;
+      while (!backend.isReady() && Date.now() < deadline) {
+        inst.render(0);
+        await new Promise((r) => setTimeout(r, 16));
+      }
+    }
   } else {
     const stage = createStage2D(mod.meta?.stage || {});
     Object.assign(ctx, { mode, stage, cam: stage.camera, layer: stage.layer });

@@ -584,7 +584,7 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
     engine.dispose();
   };
 
-  return { render, dispose, kind: 'babylon' };
+  return { render, dispose, kind: 'babylon', isReady: () => scene.isReady() };
 }
 
 // Exposed for tooling/tests that need the conversion table without a scene.

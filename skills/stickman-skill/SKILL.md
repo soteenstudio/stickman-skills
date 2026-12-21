@@ -1,3 +1,8 @@
+---
+name: stickman-skill
+description: Create fully code-driven stickman animation videos (2D Canvas or 3D via Blender Eevee, Babylon.js, Lite3D) synchronized with narration audio and per-word JSON transcripts. Use when the user asks to make a stickman animation video, gives a topic or script for one, or provides narration audio plus transcript.
+---
+
 # Stickman Skill
 
 Create fully code-driven stickman animation videos (2D/3D engine: Blender Eevee / Babylon.js / Lite3D or 2D Canvas),
