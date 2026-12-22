@@ -23,7 +23,7 @@ import type {
 } from '@babylonjs/core';
 import { drawStickman, charView } from '../figure/figure.js';
 import { cameraBasis } from '../view/camera.js';
-import { charBoard } from './scene.js';
+import { charBoard, toWorld } from './scene.js';
 import { clamp, deg, hexToRgb, lerp, v3 } from '../lib/num.js';
 
 /** Load the vendored Babylon bundle and verify WebGL availability. */
@@ -74,6 +74,11 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
   engine.setSize(W, H);
   engine.setHardwareScalingLevel(1);
   const scene = new babylon.Scene(engine);
+  // The World (and every mesh generator in scene.ts) uses right-handed
+  // coordinates with CCW faces seen from outside - Babylon's default is
+  // left-handed, which culls exactly those front faces (solid cylinders and
+  // spheres became see-through). Keep Babylon in the same handedness.
+  scene.useRightHandedSystem = true;
   scene.clearColor = new babylon.Color4(0, 0, 0, 1);
   scene.autoClear = true;
 
@@ -119,9 +124,12 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
   /** Alpha-tested unlit material for canvas-drawn boards. */
   function boardMaterial(name: string, tex: any, opacity: number): StandardMaterial {
     const mat: StandardMaterial = new babylon.StandardMaterial(name, scene);
+    // Unlit board: with lighting disabled the shader computes
+    // clamp(emissiveColor) * diffuseTexture, so keep the canvas as the ONLY
+    // texture and make the emissive term white. Assigning the same texture to
+    // emissive as well would square every color (skin #f2c49a → #e6975e).
     mat.diffuseTexture = tex;
-    mat.emissiveTexture = tex;
-    mat.opacityTexture = tex;
+    mat.emissiveColor = new babylon.Color3(1, 1, 1);
     mat.useAlphaFromDiffuseTexture = true;
     mat.transparencyMode = babylon.Material.MATERIAL_ALPHATEST;
     mat.alphaCutOff = 0.04;
@@ -136,8 +144,25 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
   // Object builders (one per World object type)
   // -------------------------------------------------------------------------
 
+  /** World-space center + largest extent of a mesh object (after TRS). */
+  function worldBounds(o: any) {
+    const mn = [Infinity, Infinity, Infinity];
+    const mx = [-Infinity, -Infinity, -Infinity];
+    for (const v of o.mesh.verts) {
+      const q = toWorld(v, o);
+      for (let i = 0; i < 3; i++) {
+        if (q[i] < mn[i]) mn[i] = q[i];
+        if (q[i] > mx[i]) mx[i] = q[i];
+      }
+    }
+    return {
+      center: [0, 1, 2].map((i) => (mn[i] + mx[i]) / 2),
+      extent: Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]),
+    };
+  }
+
   /** Solid mesh: VertexData + toon/standard material, optional canvas texture. */
-  function buildMesh(o: any) {
+  function buildMesh(o: any, pose: any) {
     const verts: number[][] = o.mesh.verts;
     const positions: number[] = [], indices: number[] = [], colors: number[] = [], uvs: number[] = [];
     const hasUv = !!(o.texture && o.mesh.uv);
@@ -150,14 +175,22 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
       const base = positions.length / 3;
       for (const vi of face.idx) {
         positions.push(verts[vi][0], verts[vi][1], verts[vi][2]);
-        colors.push(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1);
+        // A texture already carries the color: keep vertex colors white so
+        // Babylon does not multiply texture × face color (Lite3D draws the
+        // texture OVER the face color instead of tinting it).
+        if (hasUv) colors.push(1, 1, 1, 1);
+        else colors.push(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1);
         if (hasUv) {
           const uv = o.mesh.uv[vi];
           uvs.push(uv[0], 1 - uv[1]);
         }
       }
       for (let i = 1; i < face.idx.length - 1; i++) {
-        indices.push(base, base + i, base + i + 1);
+        // Reverse the fan: scene.ts meshes are CCW seen from outside in a
+        // right-handed space, while Babylon rasterizes with the opposite
+        // front-face winding - without this, outward faces get culled and
+        // solid shapes show their inside.
+        indices.push(base, base + i + 1, base + i);
       }
     });
 
@@ -199,14 +232,38 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
       const ar = o.shape === 'wall'
         ? Math.hypot(o.params.to[0] - o.params.from[0], o.params.to[1] - o.params.from[1]) / (o.params.h ?? 2.8)
         : w / h;
-      const fw = Math.round((o.texRes || 256) * Math.min(2, Math.max(0.5, ar)));
-      const fh = Math.round((o.texRes || 256) * Math.min(2, Math.max(0.5, 1 / ar)));
+      let fw: number, fh: number;
+      if (o.texResAuto && pose) {
+        // Follow the on-screen size: one texel per projected pixel (capped),
+        // so close-ups of a wall/poster stay sharp instead of mush.
+        const b = worldBounds(o);
+        const F = H / 2 / Math.tan(deg(pose.fov || 45) / 2);
+        const d = Math.max(0.1, v3.len(v3.sub(b.center, pose.pos)));
+        const px = clamp(Math.round((b.extent * F) / d), 64, 6144);
+        fw = Math.max(64, Math.round(ar >= 1 ? px : px * ar));
+        fh = Math.max(64, Math.round(ar >= 1 ? px / ar : px));
+      } else {
+        const base = o.texRes || 256;
+        fw = Math.round(base * Math.min(2, Math.max(0.5, ar)));
+        fh = Math.round(base * Math.min(2, Math.max(0.5, 1 / ar)));
+      }
       tex = paintDynamic(babylon, scene, `${o.id}_tex`, fw, fh, (ctx, tw, th) => o.texture(ctx, 0, o, tw, th));
+      // The texture is the surface color; vertex colors stay white (see
+      // above), so on emissive/flat surfaces this renders exactly the
+      // painted color and on lit surfaces it acts as albedo.
       mat.diffuseTexture = tex;
-      mat.emissiveTexture = tex;
       mat.opacityTexture = tex;
       mat.useAlphaFromDiffuseTexture = true;
-      mat.transparencyMode = babylon.Material.MATERIAL_ALPHABLEND;
+      // Only real decals need blending (soft edges over a surface). Opaque
+      // textures (walls, floors, wallpaper) must stay in the opaque pass,
+      // otherwise Babylon sorts them by distance and a floor can paint over
+      // a wall that is actually in front of it.
+      if (o.decal || o.shape === 'spriteFixed') {
+        mat.transparencyMode = babylon.Material.MATERIAL_ALPHABLEND;
+      } else {
+        mat.transparencyMode = babylon.Material.MATERIAL_ALPHATEST;
+        mat.alphaCutOff = 0.04;
+      }
       mat.backFaceCulling = false;
     }
     if (o.opacity < 1) mat.alpha = o.opacity;
@@ -327,14 +384,14 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
   }
 
   /** Create (once) the Babylon node for a World object. */
-  function ensure(o: any) {
+  function ensure(o: any, pose?: any) {
     if (nodes.has(o)) return nodes.get(o);
 
     let entry: any;
     if (o.type === 'group') {
       entry = { node: new babylon.TransformNode(`${o.id}_group`, scene), kind: 'group' };
     } else if (o.type === 'mesh') {
-      entry = buildMesh(o);
+      entry = buildMesh(o, pose);
     } else if (o.type === 'character') {
       entry = buildCharacter(o);
     } else if (o.type === 'sprite') {
@@ -348,7 +405,7 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
     }
 
     // Parent chain
-    const parent = o.parent ? ensure(o.parent) : null;
+    const parent = o.parent ? ensure(o.parent, pose) : null;
     entry.node.parent = parent ? parent.node : null;
     if (entry.armNode) entry.armNode.parent = null; // the arm board is placed in world space
 
@@ -382,10 +439,15 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
     const h = o.ch.height * (s.scale || 1);
     const B = s._board || charBoard(pose, s, h, 'babylon', s.boardPull);
 
+    // The plane geometry is already (h0*0.8, h0) for the character's base
+    // height h0 = o.ch.height - scale it by the pull compensation and the
+    // character's own scale only (NOT by h again, or the board becomes h×
+    // too large). Vertical stretch k compensates camera pitch.
+    const sc = s.scale || 1;
     const board = entry.node;
     board.position.set(B.base[0], B.base[1], B.base[2]);
     board.rotation.y = Math.atan2(B.nb[0], B.nb[2]);
-    board.scaling.set(h * 0.8 * B.m, h * B.k * B.m, 1);
+    board.scaling.set(sc * B.m, sc * B.k * B.m, 1);
 
     // Facing relative to the camera (same math as every backend).
     const yaw = deg(s.yaw || 0);
@@ -393,10 +455,10 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
     const { f, r } = cameraBasis(pose);
     const V = charView(-v3.dot(fw, f), v3.dot(fw, r), o.ch.facing);
 
-    // Canvas resolution follows the on-screen size (anti-blur), capped at 2048.
+    // Canvas resolution follows the on-screen size (anti-blur), capped at 3072.
     const F = H / 2 / Math.tan(deg(pose.fov || 45) / 2);
     const depth = Math.max(0.1, v3.len(v3.sub(s.pos, pose.pos)));
-    const shown = clamp(((h * B.k * F) / depth) * 1.15, 256, 2048);
+    const shown = clamp(((h * B.k * F) / depth) * 1.15, 256, 3072);
     const ch = Math.round(shown / 64) * 64;
     const cw = Math.round(ch * 0.8);
 
@@ -409,8 +471,8 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
       entry.tex = new babylon.DynamicTexture(`${o.id}_charTex`, { width: cw, height: ch }, scene, false);
       entry.tex.hasAlpha = true;
       entry.node.material.diffuseTexture = entry.tex;
-      entry.node.material.emissiveTexture = entry.tex;
-      entry.node.material.opacityTexture = entry.tex;
+      // Only the diffuse slot: boardMaterial() keeps the emissive term white
+      // so the texture is not multiplied with itself.
     }
 
     const ctx = entry.tex.getContext();
@@ -430,7 +492,7 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
       arms.isVisible = s.visible !== false;
       arms.position.set(BA.base[0], BA.base[1], BA.base[2]);
       arms.rotation.y = Math.atan2(BA.nb[0], BA.nb[2]);
-      arms.scaling.set(h * 0.8 * BA.m, h * BA.k * BA.m, 1);
+      arms.scaling.set(sc * BA.m, sc * BA.k * BA.m, 1);
 
       const actx = entry.armTex.getContext();
       actx.setTransform(1, 0, 0, 1, 0, 0);
@@ -558,7 +620,7 @@ function createBabylon(babylon: any, outCanvas: HTMLCanvasElement) {
         continue;
       }
 
-      const entry = ensure(o);
+      const entry = ensure(o, pose);
       applyTransform(o, entry);
 
       if (o.type === 'character') updateCharacter(o, entry, pose, t);

@@ -158,15 +158,21 @@ async function renderClip(
     // Enough budget left for this chunk? (previous speed + 8 s headroom)
     if (BUDGET.perFrame !== null && budgetLeft() < BUDGET.perFrame * (b - a) + 8) throw new BudgetStop();
 
-    const proc = spawn('ffmpeg', encoderCmd(chunkFile, fps), {
+    const enc = encoderCmd(chunkFile, fps);
+    const proc = spawn(enc[0], enc.slice(1), {
       stdio: ['pipe', 'ignore', 'pipe'],
       windowsHide: true,
     });
+    // Keep ffmpeg's stderr so a failed chunk reports WHY it failed.
+    let ffErr = '';
+    proc.stderr?.on('data', (d) => { ffErr = (ffErr + String(d)).slice(-4000); });
     const tChunk = Date.now();
 
     try {
       for (let fi = a; fi < b; fi++) {
-        const dataUrl: string = await page.evaluate('([i,q]) => window.__frame(i,q)', [fi, jpegQuality]);
+        // Function form: Playwright awaits the returned promise (string form does not).
+        const dataUrl: string = await page.evaluate(
+          ([i, q]: [number, number]) => (window as any).__frame(i, q), [fi, jpegQuality] as [number, number]);
         proc.stdin?.write(Buffer.from(String(dataUrl).split(',', 2)[1] ?? '', 'base64'));
         if (budgetLeft() < 4) throw new BudgetStop(); // emergency: this chunk is dropped, earlier ones are safe
       }
@@ -177,7 +183,7 @@ async function renderClip(
     }
 
     const code = await endProc(proc);
-    if (code !== 0) throw new Error(`ffmpeg failed on ${chunkFile}`);
+    if (code !== 0) throw new Error(`ffmpeg failed on ${chunkFile}: ${ffErr.trim() || `exit ${code}`}`);
 
     // Track render speed for budget estimation (EMA).
     const perFrame = (Date.now() - tChunk) / 1000 / Math.max(1, b - a);

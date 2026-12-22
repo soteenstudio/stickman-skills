@@ -217,6 +217,7 @@ export function createWorld(opts: any = {}) {
     decal: p.decal ?? false,
     texture: p.texture || null,
     texRes: p.texRes || 256,
+    texResAuto: p.texResAuto ?? (p.texRes == null),
     texStatic: p.texStatic ?? true,
     id: p.id,
     update: p.update,
@@ -333,6 +334,7 @@ export function createWorld(opts: any = {}) {
           ctx.restore();
         },
         texRes: p.texRes || 512,
+        texResAuto: p.texRes == null,
       });
     }
 
