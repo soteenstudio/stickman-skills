@@ -16,6 +16,7 @@ interface Opts { _: string[]; [k: string]: any }
 function parseOpts(argv: string[]): Opts | null {
   const specs: Record<string, 'string' | 'flag'> = {
     res: 'string', scenes: 'string', name: 'string', budget: 'string', 'no-check': 'flag',
+    music: 'string', 'music-db': 'string',
   };
   const out: Opts = { _: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -38,7 +39,7 @@ export async function main(argv: string[]): Promise<number> {
 
   const projectArg = a._[0];
   if (!projectArg) {
-    eprint('usage: produce.ts <project> [--res 720p] [--scenes s02,s04] [--name judul] [--budget 270]');
+    eprint('usage: produce.ts <project> [--res 720p] [--scenes s02,s04] [--name judul] [--budget 270] [--music music.wav] [--music-db -22]');
     return 1;
   }
 
@@ -76,8 +77,13 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (rc) return rc;
 
-  // 3) merge clips + narration audio → exports/<name>_vN.mp4
-  rc = await muxMain([project, '--res', res, '--name', name]);
+  // 3) merge clips + narration audio (+ optional music) → exports/<name>_vN.mp4
+  const muxArgs = [project, '--res', res, '--name', name];
+  if (a.music) {
+    muxArgs.push('--music', String(a.music));
+    if (a['music-db'] !== undefined) muxArgs.push('--music-db', String(a['music-db']));
+  }
+  rc = await muxMain(muxArgs);
   if (rc) return rc;
 
   // 4) QC: resolution, fps, durations, audio, black/frozen frames + contact sheet

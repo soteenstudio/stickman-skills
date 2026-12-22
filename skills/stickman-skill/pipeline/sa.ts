@@ -26,9 +26,9 @@
  *   node pipeline/sa.ts build <project>                    storyboard.json → timeline.json
  *   node pipeline/sa.ts stills <project> 1.2,4,9.5 [--overview] [--res 720p]
  *   node pipeline/sa.ts render <project> [--scenes s02,s04] [--res 720p]
- *   node pipeline/sa.ts encode <project> [--name title] [--res 720p]
+ *   node pipeline/sa.ts encode <project> [--name title] [--res 720p] [--music music.wav] [--music-db -22]
  *   node pipeline/sa.ts qc <project> [--video file.mp4]
- *   node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title] [--budget 270]
+ *   node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title] [--budget 270] [--music music.wav] [--music-db -22]
  *   node pipeline/sa.ts preview <project>                  interactive preview server in the browser
   node pipeline/sa.ts visuals                           (legacy) list optional reference sheets
  *
@@ -68,9 +68,9 @@ const HELP = `Stickman Skill (SoTeen Studio) - one entry point for every command
   node pipeline/sa.ts build <project>                    storyboard.json → timeline.json
   node pipeline/sa.ts stills <project> 1.2,4,9.5 [--overview] [--res 720p]
   node pipeline/sa.ts render <project> [--scenes s02,s04] [--res 720p]
-  node pipeline/sa.ts encode <project> [--name title] [--res 720p]
+  node pipeline/sa.ts encode <project> [--name title] [--res 720p] [--music music.wav] [--music-db -22]
   node pipeline/sa.ts qc <project> [--video file.mp4]
-  node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title]   full pipeline
+  node pipeline/sa.ts make <project> [--res 720p] [--scenes s03] [--name title] [--budget 270] [--music music.wav] [--music-db -22]   full pipeline
   node pipeline/sa.ts preview <project>                  interactive preview server in the browser
   node pipeline/sa.ts visuals                           (legacy) list optional reference sheets
 

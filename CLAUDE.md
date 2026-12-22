@@ -46,4 +46,8 @@ skills/stickman-skill/
   templates/                4-scene demo project examples
   specs/suite.ts         technical foundation test
   assets/fonts/             Poppins Bold (SIL OFL 1.1)
+skills/music-skill/
+  SKILL.md                  music for the video with Tone.js (score format, moods, mixing)
+  pipeline/render.ts        offline renderer: Playwright + Tone.js → WAV (→ MP3 with FFmpeg)
+  examples/                 calm-loop.js, action-chase.js, comic-bounce.js
 ```

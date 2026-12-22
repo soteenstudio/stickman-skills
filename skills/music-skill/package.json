@@ -1,0 +1,24 @@
+{
+  "name": "music-skill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Music Skill — SoTeen Studio. Compose and render background music for stickman animation videos with Tone.js, rendered offline in headless Chromium.",
+  "license": "Apache-2.0",
+  "author": "SoTeen Studio",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "render": "node pipeline/render.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "tone": "^15.0.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

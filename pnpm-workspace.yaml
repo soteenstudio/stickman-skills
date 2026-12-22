@@ -1,5 +1,6 @@
 packages:
   - skills/stickman-skill
+  - skills/music-skill
 
 # pnpm ≥12: izinkan build script resmi dari registry npm
 # (esbuild → binary native; playwright → unduhan Chromium resmi Playwright)

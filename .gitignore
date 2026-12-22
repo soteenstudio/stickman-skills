@@ -4,6 +4,7 @@ skills/stickman-skill/src/vendor/babylon*.js
 skills/stickman-skill/src/vendor/BABYLON_LICENSE.txt
 stickman_projects/
 selftest-output/
+skills/music-skill/examples/out/
 skills/stickman-skill/.blender_probe.json
 # frame/video referensi user tidak pernah di-commit (hanya catatan analisis teks)
 skills/stickman-skill/reference-notes/frames/

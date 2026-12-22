@@ -43,6 +43,7 @@ Supporting documents (read as needed, not all at once):
 | `manual/architecture.md` | Engine architecture, renderer, file formats | When modifying / extending engine |
 | `reference-notes/` | User's video reference analysis notes | When determining style |
 | `art-direction/visual-lock.json` | Machine-checked character vocabulary (head, body, hair, face, line weights, skin) | Read before designing any character |
+| `../music-skill/SKILL.md` | Tone.js music for the video (score format, moods, render, mixing) | **Required** when adding background music |
 
 **Hardcoded art style (mandatory start of every animation):** read
 `art-direction/style.md` § *Hardcoded Art Style* and `art-direction/visual-lock.json`
@@ -259,8 +260,9 @@ Follow this sequence. Create a task list so progress is visible.
    node "$SKILL_DIR/pipeline/sa.ts" stills <project> 3.0 --overview            # 3D top-down layout debug
    node "$SKILL_DIR/pipeline/sa.ts" sceneaudit <project>                       # framing + grounding gate (all scenes)
    node "$SKILL_DIR/pipeline/sa.ts" make <project> --name <title>               # render + merge + audio + QC
+   node "$SKILL_DIR/pipeline/sa.ts" make <project> --name <title> --music music.wav --music-db -20   # + background music
    ```
-9–10. **Merge scenes + audio** — automatically done by `make` (`raster.ts` → `mux.ts`). Video duration = original audio duration.
+9–10. **Merge scenes + audio** (and background music) — automatically done by `make` (`raster.ts` → `mux.ts`). Video duration = original audio duration. Music is looped, ducked to `--music-db` (default -22 dB) and mixed under the narration.
 11. **Quality control** — `make` runs `inspect.ts`: check resolution, fps, video vs audio duration, audio stream, black frames, frozen screen, then create contact sheet. **Open each contact sheet with Read tool and check:** character clipped / penetrating objects, camera penetrating wall, caption covered, visual mismatched narration, scene too static.
 12. **Fix** problematic scene → `sa.ts make <project> --scenes s03` (only that scene re-rendered).
 13. **Export & send MP4** — file at `<project>/exports/<title>_vN.mp4` (name never overwritten; revisions become _v2, _v3, …). Send to user with available file transfer tool.
@@ -277,6 +279,34 @@ in background for long videos. For fast iteration use `--res 720p`.
 node "$SKILL_DIR/pipeline/sa.ts" make <project> --name <title> --budget 270
 ```
 Render stops RAPI before 270 sec, progress saved per 1-min slice (30 frame), exits with code 3 and message `NOT DONE`. Re-run the same command (do not change scenes) until `OK export` appears — without asking user between iterations. Communicate estimated remaining time from saved frame count.
+
+### Background Music (`music-skill`, Tone.js)
+
+Every animation video gets a simple original soundtrack **unless** the user says "no music" or
+sends their own track (then use theirs and skip this). Music is composed from code with the
+sibling `music-skill` — read `$SKILL_DIR/../music-skill/SKILL.md` for the score format,
+Tone.js essentials, mood map and mixing rules.
+
+1. **When:** after `sa.ts build <project>` (`timeline.json` exists → duration + scene cuts known),
+   before the final `make`.
+2. **Write the score:** `<project>/music/<name>.js` matching the story mood (calm / tension /
+   action / comic). Copy an example from `music-skill/examples/` and adapt it.
+3. **Render with the video's timing** (duration and hit points come from the timeline):
+
+   ```bash
+   node "$SKILL_DIR/../music-skill/pipeline/render.ts" <project>/music/<name>.js \
+     --out <project>/music/<name>.wav --hits-from <project>/timeline.json
+   ```
+
+   Check the output line: `peak` ≤ -1 dBFS, `rms` roughly -14 … -24 dBFS.
+4. **Mix into the video:**
+
+   ```bash
+   node "$SKILL_DIR/pipeline/sa.ts" make <project> --name <title> --music <project>/music/<name>.wav --music-db -20
+   ```
+
+   The music is looped to the video length and ducked under the narration, so a short seamless
+   loop is fine. Re-render the music only if the storyboard or duration changes.
 
 ---
 
@@ -298,6 +328,7 @@ Rendered content that was stopped can be continued by running the same command (
 - User video / frame references analyzed only locally; nothing saved to repo except text notes (`reference-notes/*.md`), **never frames / video**.
 - Visuals determined by user's references & visual rules. If user provides new references/rules, save brief notes in `reference-notes/` and follow them; user rules override defaults.
 - Animation must be deterministic (function of time `t`); use `S.rand`, not `Math.random`.
+- **Music is code too:** compose it with Tone.js via `music-skill` (no samples, no AI music generator) unless the user supplies their own track.
 - Camera must not be completely still; still pause only very briefly (`cam.hold`), smooth handheld always active.
 - **Do not copy implementation from other skills.**
 - **Do not claim a mode / feature runs before it is tested** (`check --test`, `stills`, QC).
