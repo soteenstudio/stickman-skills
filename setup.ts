@@ -38,8 +38,18 @@ import { fileURLToPath } from 'node:url';
 
 export const NAME = 'stickman-skill';
 export const REPO = path.dirname(fileURLToPath(import.meta.url));
-export const SRC = path.join(REPO, 'skills', NAME);
+export const SKILLS_ROOT = path.join(REPO, 'skills');
+export const SRC = path.join(SKILLS_ROOT, NAME);
 export const EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'stickman_projects', 'dist']);
+
+/** Every skill folder under skills/ (a folder is a skill when it contains SKILL.md). */
+export function skillDirs(root = SKILLS_ROOT): string[] {
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root)
+    .map((name) => path.join(root, name))
+    .filter((p) => fs.statSync(p).isDirectory() && fs.existsSync(path.join(p, 'SKILL.md')))
+    .sort();
+}
 
 const MIN_BLENDER_VERSION = [4, 2]; // Eevee Next
 const MAX_SEC_PER_FRAME = 6.0; // 720p normal-quality test; slower = machine underpowered for Blender
@@ -195,12 +205,13 @@ function collectFiles(dir: string, base = dir, acc: string[] = []): string[] {
 /** Build `<NAME>.zip` from a skill folder (skill folder at the top level of the archive). */
 export function buildZip(skillDir: string, out: string): string {
   const entries: ZipEntry[] = [];
+  const name = path.basename(path.resolve(skillDir));
 
   for (const file of collectFiles(skillDir).sort()) {
     const rel = path.relative(skillDir, file);
     const data = fs.readFileSync(file);
     entries.push({
-      name: `${NAME}/${rel.split(path.sep).join('/')}`,
+      name: `${name}/${rel.split(path.sep).join('/')}`,
       crc: crc32(data),
       method: 8, // deflate
       comp: zlib.deflateRawSync(data, { level: 6 }),
@@ -228,8 +239,9 @@ export interface Packages { skill: string; zip: string }
  * Both are identical ZIP archives with the skill folder at the top level.
  */
 export function buildPackages(skillDir: string, outDir: string): Packages {
-  const zip = buildZip(skillDir, path.join(outDir, `${NAME}.zip`));
-  const skill = path.join(outDir, `${NAME}.skill`);
+  const name = path.basename(path.resolve(skillDir));
+  const zip = buildZip(skillDir, path.join(outDir, `${name}.zip`));
+  const skill = path.join(outDir, `${name}.skill`);
   fs.copyFileSync(zip, skill);
   return { skill, zip };
 }
@@ -423,15 +435,16 @@ function stamp(): string {
 }
 
 /**
- * Copy the skill to dest. An existing install is moved to a timestamped
+ * Copy one skill folder to dest. An existing install is moved to a timestamped
  * backup folder first; its node_modules is preserved to avoid re-downloading.
  */
-function copySkill(dest: string): void {
+function copySkill(src: string, dest: string): void {
   const destRoot = path.dirname(path.dirname(dest)); // ~/.claude (above skills/)
+  const name = path.basename(dest);
 
   let preserved: Array<{ name: string; from: string; to: string }> = [];
   if (fs.existsSync(dest)) {
-    const backup = path.join(destRoot, 'skill-backups', `${NAME}-${stamp()}`);
+    const backup = path.join(destRoot, 'skill-backups', `${name}-${stamp()}`);
     fs.mkdirSync(path.dirname(backup), { recursive: true });
 
     // Move node_modules aside so it survives the swap.
@@ -439,7 +452,7 @@ function copySkill(dest: string): void {
       .map((d) => ({
         name: d,
         from: path.join(dest, d),
-        to: path.join(path.dirname(dest), `.${NAME}-${d}-keep`),
+        to: path.join(path.dirname(dest), `.${name}-${d}-keep`),
       }))
       .filter((k) => fs.existsSync(k.from));
 
@@ -452,9 +465,9 @@ function copySkill(dest: string): void {
     say(`  old version moved to ${backup}`);
   }
 
-  fs.cpSync(SRC, dest, {
+  fs.cpSync(src, dest, {
     recursive: true,
-    filter: (src) => !src.split(path.sep).some((p) => EXCLUDE_DIRS.has(p)),
+    filter: (file) => !file.split(path.sep).some((p) => EXCLUDE_DIRS.has(p)),
   });
 
   for (const k of preserved) fs.renameSync(k.to, k.from);
@@ -583,10 +596,16 @@ export async function main(argv: string[]): Promise<number> {
     );
   }
 
+  const skills = skillDirs();
+  if (!skills.length) {
+    fail(`installer: no skills found in ${SKILLS_ROOT} (each skill folder needs SKILL.md)`, 1);
+  }
+
   const destRoot = opts.scope === 'user'
     ? path.join(os.homedir(), '.claude', 'skills')
     : path.join(path.resolve(opts.projectDir), '.claude', 'skills');
-  const dest = path.join(destRoot, NAME);
+  const hasStickman = skills.some((s) => path.basename(s) === NAME);
+  const stickmanDest = path.join(destRoot, NAME);
 
   const have: Record<string, boolean> = {
     ffmpeg: Boolean(whichSync('ffmpeg')),
@@ -596,35 +615,43 @@ export async function main(argv: string[]): Promise<number> {
     npm: Boolean(whichSync('npm')),
   };
 
-  say('=== Stickman Skill - installer ===');
-  say(`Skill destination: ${dest}`);
+  say('=== Stickman Skills - installer ===');
+  say(`Skills           : ${skills.map((s) => path.basename(s)).join(', ')}`);
+  say(`Skill destination: ${destRoot}`);
   say(`Node.js          : ${process.versions.node} (${process.execPath})`);
   say(`FFmpeg/FFprobe   : ${have.ffmpeg && have.ffprobe ? 'present' : 'MISSING'}`);
   say(`pnpm             : ${have.pnpm ? 'present' : 'missing (Babylon.js skipped → Lite3D)'}`);
 
   // Blender status BEFORE installing: detection only, no render.
-  const pre = saBlender(SRC, false);
-  const bl = blenderStatus(pre?.blender, pre?.hardware);
-  say(`Blender (Eevee)  : ${bl.text}`);
+  let bl: BlenderStatus | null = null;
+  if (hasStickman) {
+    const pre = saBlender(SRC, false);
+    bl = blenderStatus(pre?.blender, pre?.hardware);
+    say(`Blender (Eevee)  : ${bl.text}`);
+  }
 
   say('Will do:');
-  say('  1. copy the skill to the destination folder');
-  say('  2. pnpm install (official npm registry) in the skill folder → dependencies + Babylon.js vendor');
-  say('  3. pnpm exec playwright install chromium (official Playwright installer)');
-  if (!opts.noBabylon) say('  4. prepare Babylon.js → src/vendor/ (if missing)');
+  say(`  1. copy ${skills.length} skill(s) to the destination folder (old versions → skill-backups/)`);
+  say('  2. pnpm install (official npm registry) in every skill that has package.json → dependencies');
+  if (hasStickman) {
+    say('  3. pnpm exec playwright install chromium (official Playwright installer)');
+    if (!opts.noBabylon) say('  4. prepare Babylon.js → src/vendor/ (if missing)');
+  }
   if (opts.systemDeps) say('  +  install missing FFmpeg/Node.js/pnpm via the official OS package manager');
-  if (opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
+  if (bl && opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
     say('  +  install/update Blender via the official OS package manager (winget / Homebrew cask / snap)');
-  } else if (opts.blender && !bl.hw_ok && bl.case !== 'ready') {
+  } else if (bl && opts.blender && !bl.hw_ok && bl.case !== 'ready') {
     say(`  (--blender ignored: ${bl.why_hw || 'computer is underpowered'})`);
   }
-  say('  5. render self-test (2D, 3D Lite, 3D Babylon.js, audio, MP4 export) + Blender Eevee render test (if available)');
-  say('  6. build dist/stickman-skill.skill (+ .zip backup) for Claude.ai');
+  if (hasStickman) {
+    say('  5. render self-test (2D, 3D Lite, 3D Babylon.js, audio, MP4 export) + Blender Eevee render test (if available)');
+  }
+  say('  6. build dist/<skill>.skill (+ .zip backup) for each skill → Claude.ai');
 
   if (opts.plan) {
     say(
       '\n(--plan: nothing was changed. Present the plan above to the user; after approval run with --yes' +
-      (opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok ? ' --blender' : '') +
+      (bl && opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok ? ' --blender' : '') +
       ')',
     );
     return 0;
@@ -668,7 +695,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   // ---- optional Blender install ----
-  if (opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
+  if (bl && opts.blender && ['install', 'old'].includes(bl.case) && bl.hw_ok) {
     say('\n[0] Blender (official source)…');
     if (systemInstall('blender')) {
       say('  Blender installed.');
@@ -681,13 +708,23 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   // ---- copy + dependencies ----
-  say('\n[1] Copying the skill…');
+  say('\n[1] Copying skills…');
   fs.mkdirSync(destRoot, { recursive: true });
-  copySkill(dest);
+  for (const src of skills) {
+    const name = path.basename(src);
+    say(`  ${name} → ${path.join(destRoot, name)}`);
+    copySkill(src, path.join(destRoot, name));
+  }
 
   say('\n[2] Menyiapkan dependensi Node (pnpm)…');
+  const withDeps = skills.filter((s) => fs.existsSync(path.join(s, 'package.json')));
   if (have.pnpm) {
-    runCmd(['pnpm', 'install'], { cwd: dest });
+    if (!withDeps.length) say('  (no skill has package.json - nothing to install)');
+    for (const src of withDeps) {
+      const name = path.basename(src);
+      say(`  ${name}…`);
+      runCmd(['pnpm', 'install'], { cwd: path.join(destRoot, name) });
+    }
   } else {
     say('  ! pnpm missing → dependencies not installed (Lite3D still works).');
   }
