@@ -19,6 +19,7 @@
  *
  * 3D engine on Claude Code: Blender Eevee (installed & render-tested) → Babylon.js → Lite3D.
  * Main prerequisites: Node.js ≥ 22.18 (native TypeScript) + pnpm.
+ * Optional: Python ≥ 3.10 + pip → installs requirements.txt of every skill that has one.
  *
  * Every download comes from official sources only:
  *     Node deps   → official npm registry via pnpm, into the skill's own node_modules
@@ -89,6 +90,17 @@ function whichSync(name: string): string | null {
   if (res.status !== 0) return null;
   const line = (res.stdout || '').split(/\r?\n/).find((l) => l.trim().length > 0);
   return line ? line.trim() : null;
+}
+
+/** Python + pip command line (null when neither is available). */
+function pipCmd(): string[] | null {
+  for (const py of ['python', 'python3', 'py']) {
+    if (whichSync(py)) return [py, '-m', 'pip'];
+  }
+  for (const pip of ['pip', 'pip3']) {
+    if (whichSync(pip)) return [pip];
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +626,7 @@ export async function main(argv: string[]): Promise<number> {
     pnpm: Boolean(whichSync('pnpm')),
     npm: Boolean(whichSync('npm')),
   };
+  const pip = pipCmd();
 
   say('=== Stickman Skills - installer ===');
   say(`Skills           : ${skills.map((s) => path.basename(s)).join(', ')}`);
@@ -621,6 +634,7 @@ export async function main(argv: string[]): Promise<number> {
   say(`Node.js          : ${process.versions.node} (${process.execPath})`);
   say(`FFmpeg/FFprobe   : ${have.ffmpeg && have.ffprobe ? 'present' : 'MISSING'}`);
   say(`pnpm             : ${have.pnpm ? 'present' : 'missing (Babylon.js skipped → Lite3D)'}`);
+  say(`Python/pip       : ${pip ? 'present' : 'missing (pip dependencies skipped)'}`);
 
   // Blender status BEFORE installing: detection only, no render.
   let bl: BlenderStatus | null = null;
@@ -633,6 +647,7 @@ export async function main(argv: string[]): Promise<number> {
   say('Will do:');
   say(`  1. copy ${skills.length} skill(s) to the destination folder (old versions → skill-backups/)`);
   say('  2. pnpm install (official npm registry) in every skill that has package.json → dependencies');
+  say('  2b. pip install -r requirements.txt (official PyPI) in every skill that has requirements.txt');
   if (hasStickman) {
     say('  3. pnpm exec playwright install chromium (official Playwright installer)');
     if (!opts.noBabylon) say('  4. prepare Babylon.js → src/vendor/ (if missing)');
@@ -727,6 +742,20 @@ export async function main(argv: string[]): Promise<number> {
     }
   } else {
     say('  ! pnpm missing → dependencies not installed (Lite3D still works).');
+  }
+
+  say('\n[2b] Menyiapkan dependensi Python (pip)…');
+  const withPipDeps = skills.filter((s) => fs.existsSync(path.join(s, 'requirements.txt')));
+  if (!withPipDeps.length) {
+    say('  (no skill has requirements.txt - nothing to install)');
+  } else if (!pip) {
+    say('  ! Python/pip missing → install from https://www.python.org, then: pip install -r requirements.txt');
+  } else {
+    for (const src of withPipDeps) {
+      const name = path.basename(src);
+      say(`  ${name}…`);
+      runCmd([...pip, 'install', '-r', path.join(destRoot, name, 'requirements.txt')], { cwd: path.join(destRoot, name) });
+    }
   }
 
   let babylonOk = false;
