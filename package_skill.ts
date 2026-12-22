@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REPO, SRC, buildPackages } from './install.ts';
+import { REPO, SRC, buildPackages } from './setup.ts';
 
 interface Opts { src: string; requireBabylon: boolean }
 

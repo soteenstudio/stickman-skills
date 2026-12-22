@@ -729,85 +729,95 @@ export async function main(argv: string[]): Promise<number> {
     say('  ! pnpm missing → dependencies not installed (Lite3D still works).');
   }
 
-  say('\n[3] Chromium for Playwright (official installer)…');
-  const playRc = have.pnpm ? runCmd(['pnpm', 'exec', 'playwright', 'install', 'chromium'], { cwd: dest }) : 1;
-  if (playRc !== 0) {
-    say('  ! Chromium download failed. Rendering will try an already-installed Chrome/Edge.');
-  }
-  if (process.platform === 'linux' && opts.systemDeps && have.pnpm) {
-    runCmd(['pnpm', 'exec', 'playwright', 'install-deps', 'chromium'], { cwd: dest });
-  }
-
-  // ---- Babylon.js vendor bundle ----
   let babylonOk = false;
-  const vendorFile = path.join(dest, 'src', 'vendor', 'babylon.module.js');
-  if (!opts.noBabylon) {
-    say('\n[4] Babylon.js (registry npm resmi)…');
-    if (!fs.existsSync(vendorFile) && have.pnpm) {
-      const vendorRc = runCmd([process.execPath, path.join(dest, 'pipeline', 'bundle.ts')], { cwd: dest });
-      if (vendorRc !== 0) say('  ! vendor failed - run: pnpm install (in the skill folder)');
-    }
-    babylonOk = fs.existsSync(vendorFile);
-    if (!babylonOk) say('  ! Babylon.js not installed - the 3D engine uses Lite3D.');
-  } else if (!have.pnpm) {
-    say('\n[4] pnpm missing → Babylon.js skipped (Lite3D is used).');
-  }
-
-  // ---- self-test ----
   let testOk: boolean | null = null;
-  if (!opts.skipTest && have.ffmpeg) {
-    say('\n[5] Self-test…');
-    const args = [path.join(dest, 'pipeline', 'sa.ts'), 'selftest', ...(babylonOk ? ['--babylon'] : [])];
-    testOk = runCmd([process.execPath, ...args], { cwd: dest }) === 0;
-  }
-
-  // Real Blender render test → decides the default 3D engine (saved for `sa.ts new`).
   let blenderProbe: any = null;
-  if (!opts.skipTest) {
-    say('\n[5b] Blender Eevee render test…');
-    try {
-      const out = saBlender(dest, true);
-      blenderProbe = out?.blender ?? null;
-      if (blenderProbe?.tested) {
-        fs.writeFileSync(
-          path.join(dest, '.blender_probe.json'),
-          JSON.stringify({ ...blenderProbe, verified: Boolean(blenderProbe.ok) }, null, 2),
-          'utf8',
-        );
-      }
-      say(`  ${blenderProbe?.reason ?? 'Blender test produced no reason'}`);
-    } catch (e: any) {
-      say(`  ! Blender test failed: ${e?.message ?? e}`);
-    }
-  }
+  let engine: string | null = null;
 
-  // ---- engine summary ----
-  let engine: string;
-  if (blenderProbe?.ok) {
-    engine = `Blender Eevee (semi-realistis) — ${blenderProbe.reason}`;
-  } else {
-    let why: string;
-    if (blenderProbe?.path) why = blenderProbe.reason;
-    else if (bl.case === 'install') why = 'Blender not installed (computer is capable - re-run with --blender to install it)';
-    else if (opts.skipTest && bl.case === 'ready') why = 'not tested (--skip-test) - run: node pipeline/sa.ts check --test';
-    else why = bl.why_hw || bl.text;
-    engine = `${babylonOk ? 'Babylon.js' : 'Lite3D'} - Blender not used: ${why}`;
+  if (hasStickman) {
+    say('\n[3] Chromium for Playwright (official installer)…');
+    const playRc = have.pnpm ? runCmd(['pnpm', 'exec', 'playwright', 'install', 'chromium'], { cwd: stickmanDest }) : 1;
+    if (playRc !== 0) {
+      say('  ! Chromium download failed. Rendering will try an already-installed Chrome/Edge.');
+    }
+    if (process.platform === 'linux' && opts.systemDeps && have.pnpm) {
+      runCmd(['pnpm', 'exec', 'playwright', 'install-deps', 'chromium'], { cwd: stickmanDest });
+    }
+
+    // ---- Babylon.js vendor bundle ----
+    const vendorFile = path.join(stickmanDest, 'src', 'vendor', 'babylon.module.js');
+    if (!opts.noBabylon) {
+      say('\n[4] Babylon.js (registry npm resmi)…');
+      if (!fs.existsSync(vendorFile) && have.pnpm) {
+        const vendorRc = runCmd([process.execPath, path.join(stickmanDest, 'pipeline', 'bundle.ts')], { cwd: stickmanDest });
+        if (vendorRc !== 0) say('  ! vendor failed - run: pnpm install (in the skill folder)');
+      }
+      babylonOk = fs.existsSync(vendorFile);
+      if (!babylonOk) say('  ! Babylon.js not installed - the 3D engine uses Lite3D.');
+    } else if (!have.pnpm) {
+      say('\n[4] pnpm missing → Babylon.js skipped (Lite3D is used).');
+    }
+
+    // ---- self-test ----
+    if (!opts.skipTest && have.ffmpeg) {
+      say('\n[5] Self-test…');
+      const args = [path.join(stickmanDest, 'pipeline', 'sa.ts'), 'selftest', ...(babylonOk ? ['--babylon'] : [])];
+      testOk = runCmd([process.execPath, ...args], { cwd: stickmanDest }) === 0;
+    }
+
+    // Real Blender render test → decides the default 3D engine (saved for `sa.ts new`).
+    if (!opts.skipTest) {
+      say('\n[5b] Blender Eevee render test…');
+      try {
+        const out = saBlender(stickmanDest, true);
+        blenderProbe = out?.blender ?? null;
+        if (blenderProbe?.tested) {
+          fs.writeFileSync(
+            path.join(stickmanDest, '.blender_probe.json'),
+            JSON.stringify({ ...blenderProbe, verified: Boolean(blenderProbe.ok) }, null, 2),
+            'utf8',
+          );
+        }
+        say(`  ${blenderProbe?.reason ?? 'Blender test produced no reason'}`);
+      } catch (e: any) {
+        say(`  ! Blender test failed: ${e?.message ?? e}`);
+      }
+    }
+
+    // ---- engine summary ----
+    if (blenderProbe?.ok) {
+      engine = `Blender Eevee (semi-realistis) — ${blenderProbe.reason}`;
+    } else {
+      let why: string;
+      if (blenderProbe?.path) why = blenderProbe.reason;
+      else if (bl?.case === 'install') why = 'Blender not installed (computer is capable - re-run with --blender to install it)';
+      else if (bl && opts.skipTest && bl.case === 'ready') why = 'not tested (--skip-test) - run: node pipeline/sa.ts check --test';
+      else why = bl?.why_hw || bl?.text || 'Blender not checked';
+      engine = `${babylonOk ? 'Babylon.js' : 'Lite3D'} - Blender not used: ${why}`;
+    }
   }
 
   // ---- Claude.ai packages ----
-  say('\n[6] Building the Claude.ai package…');
-  const { skill, zip } = buildPackages(dest, path.join(REPO, 'dist'));
-  const sizeMb = fs.statSync(skill).size / 1e6;
+  say('\n[6] Building the Claude.ai packages…');
+  const packages = skills.map((src) => {
+    const name = path.basename(src);
+    const out = buildPackages(path.join(destRoot, name), path.join(REPO, 'dist'));
+    return { name, ...out, sizeMb: fs.statSync(out.skill).size / 1e6 };
+  });
 
   say('\n=== SELESAI ===');
-  say(`Claude Code : skill terpasang di ${dest}`);
+  say(`Claude Code : ${skills.length} skill terpasang di ${destRoot}`);
+  for (const src of skills) say(`              - ${path.basename(src)}`);
   say('              open a new Claude Code session and type: Start  (or /skills to list them)');
-  say(`Claude.ai   : kirim/buka ${skill} (${sizeMb.toFixed(1)} MB) di chat Claude.ai → klik 'Save plugin' pada kartu filenya`);
-  say(`              cadangan: upload ${zip} di Customize → Skills → + → Create skill → Upload a skill`);
+  say('Claude.ai   : kirim/buka file berikut di chat Claude.ai → klik \'Save plugin\' pada kartu filenya:');
+  for (const p of packages) say(`              - ${p.skill} (${p.sizeMb.toFixed(1)} MB)`);
+  say('              cadangan: upload file .zip di Customize → Skills → + → Create skill → Upload a skill');
   say("              (pastikan 'Code execution and file creation' aktif di Settings → Capabilities)");
-  say(`Babylon.js  : ${babylonOk ? 'installed & included in the package' : 'not installed (Lite3D is used)'}`);
-  say(`Engine 3D   : ${engine}`);
-  if (testOk !== null) say(`Self-test   : ${testOk ? 'LULUS' : 'GAGAL — lihat log di atas'}`);
+  if (hasStickman) {
+    say(`Babylon.js  : ${babylonOk ? 'installed & included in the package' : 'not installed (Lite3D is used)'}`);
+    say(`Engine 3D   : ${engine ?? '-'}`);
+    if (testOk !== null) say(`Self-test   : ${testOk ? 'LULUS' : 'GAGAL — lihat log di atas'}`);
+  }
   if (!have.ffmpeg) say('WARNING     : FFmpeg is missing - MP4 rendering will not work until it is installed.');
 
   return testOk === null || testOk ? 0 : 1;
