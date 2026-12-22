@@ -17,7 +17,7 @@ Formula: **hook that creates curiosity → flowing story → plot twist at end t
   3. **Extreme event with plot twist**: "a man not sleeping 3 days … finally …".
 - **FORBIDDEN**: titles in form "Why You…", "What Happens If You…", "Your Habits…", lists of tips, or explanation without character & flow.
 
-Format when giving 5 recommendations — **plain text in chat response (numbered list), NOT Writing Block / code block / separate text block**. Writing Block is only for **FINAL SCRIPT**. Each idea:
+Format when giving recommendations (up to 30, maximum 30) — **plain text in chat response (numbered list), NOT Writing Block / code block / separate text block**. Writing Block is only for **FINAL SCRIPT**. Each idea:
 
 - **Number + short story title** (bold),
 - Next line: **Hook:** opening sentence of story (character + unusual action),
@@ -33,7 +33,7 @@ Format when giving 5 recommendations — **plain text in chat response (numbered
 > Hook: A man not sleeping three days to guard something in his room.
 > Twist: …
 
-If user gives raw topic (e.g., "delaying work"), first rewrite it into story form like above before writing script. Mix idea types (unique fact, character journey, extreme event) in 5 recommendations; favor those easily visualizable with multiple locations.
+If user gives raw topic (e.g., "delaying work"), first rewrite it into story form like above before writing script. Mix idea types (unique fact, character journey, extreme event) across up to 30 recommendations; favor those easily visualizable with multiple locations.
 
 ## Structure (30-60 s, ±90-170 words)
 

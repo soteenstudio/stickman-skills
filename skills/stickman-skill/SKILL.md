@@ -74,7 +74,7 @@ Check the activation message (and uploaded files) before asking:
 
 > 1. **Narration audio + JSON transcript** (per-word timing) → upload both, I'll make the video immediately.
 > 2. **Topic** → send the topic, I'll immediately write the script.
-> 3. **Nothing** → say "nothing", I'll give 5 story ideas.
+> 3. **Nothing** → say "nothing", I'll give up to 30 story ideas.
 
 **Only three options.** The "audio only without transcript" case need not be offered; if user uploads it, handle it with section C.
 
@@ -88,14 +88,14 @@ If files were uploaded together with the skill call, no need to ask user to re-u
 
 ### B. If user does not have audio and transcript
 
-- Answer "nothing" (without topic) → **IMMEDIATELY give five topic recommendations** in the same response. **DO NOT** ask again "do you have a topic?" — at the end of the list just one sentence: choose its number or send your own topic.
+- Answer "nothing" (without topic) → **IMMEDIATELY give up to 30 topic recommendations (maximum 30, not only 5)** in the same response. **DO NOT** ask again "do you have a topic?" — at the end of the list ask in one short line: choose its number or send your own topic, plus the **video ratio** (9:16, 16:9, 1:1, …) and **duration**.
 - Answer contains topic → **IMMEDIATELY write the script** (raw topic rewritten into story form).
 
-**Topic recommendation rules:** **Every idea MUST be in the form of a stickman character story** ("A man…"), opened with an intriguing hook and closed with a plot twist — not a question / advice for viewers ("Why You…"). Can be a unique fact wrapped in story form (round airplane window, train track gap), character journey (man who always delays work until…), or extreme event with twist. Format, prohibitions & layout: `art-direction/writing.md` *Topic Recommendations* section. Display recommendations as **plain text** in the response (numbered list: title, Hook, Twist) — **do not** insert into Writing Block / code block. Wait for user to choose a number or send their own topic, then immediately write the script.
+**Topic recommendation rules:** **Every idea MUST be in the form of a stickman character story** ("A man…"), opened with an intriguing hook and closed with a plot twist — not a question / advice for viewers ("Why You…"). Can be a unique fact wrapped in story form (round airplane window, train track gap), character journey (man who always delays work until…), or extreme event with twist. Format, prohibitions & layout: `art-direction/writing.md` *Topic Recommendations* section. Display recommendations as **plain text** in the response (numbered list: title, Hook, Twist) — **do not** insert into Writing Block / code block. Wait for user to choose a number or send their own topic. If **video ratio** and **duration** were not given yet, automatically ask them in one short line (e.g.: "Ratio (9:16 / 16:9 / 1:1)? Duration (±30–60 s)?") before writing the script; then immediately write the script.
 
 After topic is determined, create narration script matching stickman animation characteristics (follow `art-direction/writing.md`).
 
-If user does not specify duration, use approximately 30–60 seconds.
+If user still does not specify duration after being asked, use approximately 30–60 seconds.
 
 Script must have an attention-grabbing opening, easy-to-understand delivery, non-rambling flow, and content visualizable via stickman animation.
 
